@@ -14,6 +14,11 @@ the proof depends on no axiom outside the allowlist. There is no `verify`
 function and nothing to return. The rules that hold for every language are on the
 [overview](index.md); this page is the Lean specifics.
 
+`Spec` may also be a predicate on a number, `Spec : T → Prop` with `T` one of
+`Nat`, `Int`, `Rat`: then the solution declares `value : T` and proves
+`answer : Spec value`, and the verdict reports `value`. See
+[Numeric results](numeric.md).
+
 ## Example: a theorem
 
 ```lean
@@ -85,7 +90,7 @@ accordingly (see [Budget](#budget)).
 
 Either way `Spec` must be a root-level constant named exactly `Spec`, must not
 be `unsafe`, must have no universe parameters, and its type must reduce to a
-`Sort`. `answer` must likewise be root-level, safe, universe-monomorphic, and
+`Sort` — or to `T → Prop` for a [numeric](numeric.md) verifier. `answer` must likewise be root-level, safe, universe-monomorphic, and
 declared by the solution module itself. A `module`-system solution must make it
 `public`.
 

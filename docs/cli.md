@@ -21,7 +21,7 @@ on stderr and exit `2`.
 
 ```
 judge verify --verifier PATH --solution PATH
-             [--json]
+             [--json] [--seed N]
              [--backend {gvisor,local}] [--image IMAGE] [--runtime RUNTIME]
              [--wall-s S] [--cpu-s S] [--mem-mib MIB] [--max-solution-bytes N]
 ```
@@ -31,6 +31,7 @@ judge verify --verifier PATH --solution PATH
 | `--verifier` | *required* | *required* | Path to the verifier source |
 | `--solution` | *required* | *required* | Path to the solution |
 | `--json` | off | off | Emit the verdict as JSON instead of the human rendering |
+| `--seed` | fresh | – | Fix the RNG seed (Python only; Lean has no randomness) |
 | `--backend` | `gvisor` | `gvisor` | `local` skips Docker but **does not sandbox anything** |
 | `--image` | `judge-python:0.1.0` | `judge-lean:0.1.0` | Image tag |
 | `--runtime` | `runsc` | `runsc` | Docker runtime |

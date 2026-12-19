@@ -12,13 +12,13 @@ verdict.accepted    # shorthand for `reason is Reason.ACCEPTED`
 
 | `Reason` | What happened |
 | --- | --- |
-| `ACCEPTED` | Python: `verify` returned exactly `True`. Lean: the kernel accepted `answer : Spec` under the allowlist. Within budget |
-| `REJECTED` | Python: `verify` returned something that is not `True`. Lean: the solution did not elaborate, or the kernel or the allowlist refused it |
+| `ACCEPTED` | Python: `verify` returned exactly `True`, or `minimize` / `maximize` returned a well-formed number. Lean: the kernel accepted `answer : Spec` (or `answer : Spec value`) under the allowlist. Within budget |
+| `REJECTED` | Python: `verify` returned something that is not `True`, or `minimize` / `maximize` returned `None` or raised (infeasible). Lean: the solution did not elaborate, or the kernel or the allowlist refused it, or `value` is missing or does not reduce |
 | `TIMEOUT` | wall clock or CPU budget exhausted (in any stage) |
 | `OOM` | memory budget exhausted (in any stage) |
 | `CRASH` | the sandbox died, or produced no verdict |
-| `VERIFIER_FAULT` | Python: the verifier raised, would not compile, or defines no `verify` |
-| `BUILD_FAILED` | Lean: the verifier did not elaborate, defines no usable `Spec`, uses a disallowed axiom, or has a bad `-- judge: allow` header |
+| `VERIFIER_FAULT` | Python: the verifier raised, would not compile, defines no entry point or more than one, or a numeric entry point returned something that is not a number (`bool`, NaN, ±inf, ...) |
+| `BUILD_FAILED` | Lean: the verifier did not elaborate, defines no usable `Spec`, uses a disallowed axiom, has a bad `-- judge: allow` header, or (numeric) has a missing, wrong or ambiguous `Spec.mono` / `Spec.anti` |
 | `SOLUTION_TOO_LARGE` | the solution exceeded `max_solution_bytes` |
 | `INTERNAL_ERROR` | judge itself failed — e.g. Docker would not start, or the checker binary is missing |
 
@@ -45,6 +45,8 @@ class Verdict:
     image_digest: str     # exactly which image ran it
     host: dict            # backend, runtime, docker version, kernel, ...
     detail: str           # short diagnostic
+    value: int | float | Fraction | None   # numeric verifiers, ACCEPTED only
+    direction: Direction | None            # MIN / MAX for numeric verifiers
 ```
 
 `used`
@@ -57,6 +59,13 @@ class Verdict:
 `host`
 :   Diagnostics about where it ran. Lean adds `stage` (which stage decided),
     `axioms` (what the accepted proof depended on) and `spec_is_prop`.
+
+`value`, `direction`
+:   Set by [numeric verifiers](verifiers/numeric.md). `value` is the number an
+    accepted solution scored — `int` or `float` from Python, `int` or `Fraction`
+    from Lean — and is `None` on every non-accepting verdict. `direction` says
+    which way is better and is recorded whatever the reason. Both are `None` for
+    a boolean verifier. In JSON a `Fraction` is the string `"num/den"`.
 
 `detail`
 :   Human-readable diagnostic — exception text, exit code, the repr of what
@@ -103,9 +112,10 @@ separate build envelope. Neither Python nor Lean uses them; leave them `None`.
 ## Reproducibility
 
 A Python verdict is replayable from `(verifier_src, solution, budget,
-image_digest, seed)`. The seed is drawn per run, used to build
-`numpy.random.default_rng(seed)` inside the sandbox, and recorded. Same tuple,
-same random draws.
+image_digest, seed)`. The seed is drawn per run (or fixed by the caller with
+`run(..., seed=...)`), used to build `numpy.random.default_rng(seed)` inside the
+sandbox, and recorded. Same tuple, same random draws — and, for a numeric
+verifier, the same value.
 
 A Lean verdict is replayable from `(verifier_src, solution, budget,
 image_digest)`. There is no randomness; `seed` is recorded as `0` and unused.
@@ -113,9 +123,6 @@ image_digest)`. There is no randomness; `seed` is recorded as `0` and unused.
 What that does not promise: identical `used` measurements (wall clock and RSS vary),
 or the same verdict from a verifier that reaches for entropy outside `rng`.
 
-!!! note "Replay is not a one-liner yet"
-
-    `judge.python.run()` always draws a fresh seed; there is no parameter to pass
-    a recorded one back in. Everything needed is recorded, but replaying today
-    means driving `judge.python.harness` yourself with a hand-built `Request`.
-    For Lean, calling `run()` again with the same inputs and image *is* the replay.
+To replay a Python verdict, call `run()` with the same inputs on the same image
+and `seed=verdict.seed`. For Lean, calling `run()` again with the same inputs and
+image *is* the replay.

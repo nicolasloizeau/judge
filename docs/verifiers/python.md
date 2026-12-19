@@ -10,6 +10,9 @@ Return `True` to accept. Anything else — a different return value, an exceptio
 hang, a crash — is a non-acceptance. The rules that hold for every language are on
 the [overview](index.md); this page is the Python specifics.
 
+To *score* solutions instead, define `minimize(solution, rng)` or
+`maximize(solution, rng)` returning a number — see [Numeric results](numeric.md).
+
 ## Example: check an answer
 
 ```python
@@ -149,7 +152,7 @@ judge verify --verifier verifier.py --solution solution.txt
 
 ## Checklist
 
-- [ ] `verify(solution, rng)` defined at module level
+- [ ] `verify(solution, rng)` defined at module level (or exactly one of `minimize` / `maximize`, see [Numeric results](numeric.md))
 - [ ] Accepting path returns `True` exactly — `bool(...)`-wrapped if computed
 - [ ] Randomness comes from `rng`
 - [ ] Solution exceptions caught, if they should read as `REJECTED`
