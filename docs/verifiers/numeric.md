@@ -157,9 +157,10 @@ counts — a solution declaring its own `Spec.anti` changes nothing.
 
 The solution declares a root-level `value : T` of its own, and the checker:
 
-1. type-checks `value : T` in the kernel;
-2. reduces `value` **in the kernel** to a literal — that literal is the verdict's value;
-3. asks the kernel to accept `answer : Spec value`, with the usual axiom allowlist.
+1. reduces `value` **in the kernel** to a literal of `T` — that literal is the
+   verdict's value;
+2. asks the kernel to accept `answer : Spec value`, with the usual axiom allowlist
+   (which also fails if `value` is not a `T`).
 
 So the reported number is exactly the one the proof is about. A solver gains nothing
 by reporting a looser bound than they can prove.
