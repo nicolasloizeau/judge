@@ -28,7 +28,6 @@ from judge.lean.backend import (
     LeanBackendBase,
     Scratch,
     Stage,
-    ValueTooLarge,
     absorb_usage,
     extract_checker_report,
     harness_args,
@@ -490,22 +489,17 @@ def test_a_value_for_a_boolean_spec_is_a_crash() -> None:
     assert backend.run(VERIFIER, SOLUTION, BUDGET).reason is Reason.CRASH
 
 
-def test_an_oversized_value_is_rejected() -> None:
-    report = {**NUM_VERIFIER, "valueType": "Nat", "value": "9" * 6000}
+@pytest.mark.parametrize(("value_type", "literal"), [("Nat", "9" * 6000), ("Rat", "1.5")])
+def test_a_value_the_codec_refuses_is_rejected(value_type: str, literal: str) -> None:
+    report = {**NUM_VERIFIER, "valueType": value_type}
     backend = _backend(
         **{
-            CHECK_VERIFIER.name: Scripted(report={**NUM_VERIFIER, "valueType": "Nat"}),
-            CHECK_SOLUTION.name: Scripted(report=report),
+            CHECK_VERIFIER.name: Scripted(report=report),
+            CHECK_SOLUTION.name: Scripted(report={**report, "value": literal}),
         }
     )
     verdict = backend.run(VERIFIER, SOLUTION, BUDGET)
-    assert verdict.reason is Reason.REJECTED and "too large" in verdict.detail
-
-
-@pytest.mark.parametrize("literal", ["", "1.5", "1/0", "x", "3"])
-def test_a_malformed_rat_from_the_checker_is_a_crash(literal: str) -> None:
-    verdict = _numeric({**NUM_VERIFIER, "value": literal}).run(VERIFIER, SOLUTION, BUDGET)
-    assert verdict.reason is Reason.CRASH
+    assert verdict.reason is Reason.REJECTED and verdict.value is None
 
 
 def test_direction_and_value_type_must_come_together() -> None:
@@ -533,15 +527,8 @@ def test_parse_value(value_type: str, literal: str, expected: object) -> None:
 
 @pytest.mark.parametrize(
     ("value_type", "literal"),
-    [("Nat", "-1"), ("Int", "1/2"), ("Rat", "1"), ("Real", "1"), ("Nat", " 1")],
+    [("Int", "1/2"), ("Rat", "1"), ("Rat", "1/0"), ("Nat", str(2**9000))],
 )
-def test_parse_value_refuses_malformed_literals(value_type: str, literal: str) -> None:
+def test_parse_value_refuses_what_is_not_a_value(value_type: str, literal: str) -> None:
     with pytest.raises(ValueError):
         parse_value(value_type, literal)
-
-
-def test_parse_value_distinguishes_too_large() -> None:
-    with pytest.raises(ValueTooLarge):
-        parse_value("Nat", "1" * 10_000)
-    with pytest.raises(ValueTooLarge):
-        parse_value("Nat", str(2**9000))

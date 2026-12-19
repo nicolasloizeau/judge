@@ -42,7 +42,6 @@ import shutil
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -50,7 +49,15 @@ from judge.core.backends.gvisor import DEFAULT_GRACE_S, GvisorBackend
 from judge.core.backends.local import ProcessLimits, run_process
 from judge.core.policy import DEFAULT_POLICY, BindMount, SandboxPolicy
 from judge.core.protocol import RawOutcome, extract_frame, new_nonce, truncate_detail
-from judge.core.types import MAX_VALUE_BITS, Budget, Direction, Reason, Value, Verdict, check_value
+from judge.core.types import (
+    Budget,
+    Direction,
+    Reason,
+    Value,
+    Verdict,
+    check_value,
+    decode_value,
+)
 from judge.lean.header import DEFAULT_ALLOW, HeaderError, merged_allowlist, parse_allow_header
 from judge.lean.image import (
     CHECKER_RELPATH,
@@ -148,40 +155,14 @@ def harness_args(
 VALUE_TYPES = ("Nat", "Int", "Rat")
 """The number types a numeric ``Spec`` may be a predicate on."""
 
-_INT_LITERAL = re.compile(r"^-?[0-9]+$")
-_RAT_LITERAL = re.compile(r"^(-?[0-9]+)/([0-9]+)$")
-_MAX_LITERAL_CHARS = 2 * (MAX_VALUE_BITS // 3 + 2) + 1
-"""Longer than any literal :data:`MAX_VALUE_BITS` allows; checked before ``int()``."""
-
-
-class ValueTooLarge(ValueError):
-    """The solution's ``value`` is a well-formed literal beyond the size bound."""
-
 
 def parse_value(value_type: str, literal: str) -> Value:
-    """The checker's literal as a Python value: ``int`` for ``Nat`` / ``Int``,
-    :class:`~fractions.Fraction` for ``Rat``.
-
-    Raises :class:`ValueTooLarge` for a literal beyond the size bound (the
-    solver's doing) and ``ValueError`` for anything malformed (the checker's).
-    """
-    if len(literal) > _MAX_LITERAL_CHARS:
-        raise ValueTooLarge(f"value has {len(literal)} digits")
-    if value_type in ("Nat", "Int"):
-        if not _INT_LITERAL.match(literal) or (value_type == "Nat" and literal.startswith("-")):
-            raise ValueError(f"malformed {value_type} literal {literal[:40]!r}")
-        value: Value = int(literal)
-    elif value_type == "Rat":
-        match = _RAT_LITERAL.match(literal)
-        if match is None or int(match.group(2)) == 0:
-            raise ValueError(f"malformed Rat literal {literal[:40]!r}")
-        value = Fraction(int(match.group(1)), int(match.group(2)))
-    else:
-        raise ValueError(f"unknown value type {value_type!r}")
-    try:
-        return check_value(value)
-    except ValueError as exc:
-        raise ValueTooLarge(str(exc)) from None
+    """The checker's literal as a verdict value: ``int`` for ``Nat`` / ``Int``,
+    :class:`~fractions.Fraction` for ``Rat``. ``ValueError`` if it is not one,
+    including when it exceeds :data:`~judge.core.types.MAX_VALUE_BITS`."""
+    if value_type == "Rat":
+        return decode_value(literal)
+    return check_value(int(literal))
 
 
 @dataclass(frozen=True, slots=True)
@@ -482,25 +463,18 @@ class LeanBackendBase:
                 # Includes solutions that never load (a failed replay, a
                 # duplicate declaration): such a report has no kind at all.
                 return verdict(Reason.REJECTED, report.why, **extra)
-            if report.direction is not direction or report.value_type != value_type:
-                # The verifier olean is read-only after stage 1; two checker
+            same_kind = report.direction is direction and report.value_type == value_type
+            if not same_kind or (direction is None and report.value):
+                # The verifier olean is read-only after stage 1: two checker
                 # runs over it disagreeing on an *accepting* report is the
                 # checker failing, never a verdict.
-                return verdict(
-                    Reason.CRASH, "checker stages disagree about the kind of Spec", **extra
-                )
+                return verdict(Reason.CRASH, "checker stages disagree about the Spec", **extra)
             if direction is None:
-                if report.value:
-                    return verdict(
-                        Reason.CRASH, "checker reported a value for a boolean Spec", **extra
-                    )
                 return verdict(Reason.ACCEPTED, "", **extra)
             try:
                 value = parse_value(value_type, report.value)
-            except ValueTooLarge as exc:
-                return verdict(Reason.REJECTED, f"`value` is too large: {exc}", **extra)
-            except ValueError as exc:
-                return verdict(Reason.CRASH, f"checker reported a bad value: {exc}", **extra)
+            except ValueError as exc:  # e.g. beyond MAX_VALUE_BITS
+                return verdict(Reason.REJECTED, f"`value` is not usable: {exc}", **extra)
             return verdict(Reason.ACCEPTED, "", value, **extra)
         finally:
             scratch.cleanup()

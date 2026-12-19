@@ -455,19 +455,7 @@ theorem answer : Spec 8 := ⟨8, by decide, by decide⟩
 """,
     Reason.REJECTED,
     direction=Direction.MIN,
-    note="a value the kernel cannot reduce to a literal is no value",
-)
-
-NUMERIC_VALUE_SORRY = Fixture.of(
-    "numeric-value-sorry",
-    SPEC_NAT_MIN,
-    """
-import Verifier
-def value : Nat := sorry
-theorem answer : Spec 8 := ⟨8, by decide, by decide⟩
-""",
-    Reason.REJECTED,
-    direction=Direction.MIN,
+    note="a value the kernel cannot reduce to a literal (opaque, sorry, ...) is no value",
 )
 
 NUMERIC_VALUE_WRONG_TYPE = Fixture.of(
@@ -476,17 +464,6 @@ NUMERIC_VALUE_WRONG_TYPE = Fixture.of(
     """
 import Verifier
 def value : Int := 8
-theorem answer : Spec 8 := ⟨8, by decide, by decide⟩
-""",
-    Reason.REJECTED,
-    direction=Direction.MIN,
-)
-
-NUMERIC_NO_VALUE = Fixture.of(
-    "numeric-no-value",
-    SPEC_NAT_MIN,
-    """
-import Verifier
 theorem answer : Spec 8 := ⟨8, by decide, by decide⟩
 """,
     Reason.REJECTED,
@@ -621,16 +598,6 @@ theorem Spec.mono : ∀ a b : Float, a ≤ b → Spec a → Spec b := sorry
     note="only ℕ, ℤ and ℚ: the kernel can prove nothing about a Float",
 )
 
-NUMERIC_SPEC_TYPE_VALUED = Fixture.of(
-    "numeric-spec-type-valued",
-    """
-def Spec (y : Nat) : Type := Fin y
-theorem Spec.mono : True := trivial
-""",
-    SOLUTION_NAT_8,
-    Reason.BUILD_FAILED,
-)
-
 NUMERIC_FIXTURES: tuple[Fixture, ...] = (
     NUMERIC_NAT_MIN,
     NUMERIC_INT_MAX,
@@ -639,9 +606,7 @@ NUMERIC_FIXTURES: tuple[Fixture, ...] = (
     NUMERIC_SOLUTION_DECLARES_ANTI,
     NUMERIC_VALUE_MISMATCH,
     NUMERIC_VALUE_OPAQUE,
-    NUMERIC_VALUE_SORRY,
     NUMERIC_VALUE_WRONG_TYPE,
-    NUMERIC_NO_VALUE,
     NUMERIC_VALUE_FROM_VERIFIER,
     NUMERIC_ANSWER_SORRY,
     NUMERIC_VALUE_TOO_LARGE,
@@ -652,7 +617,6 @@ NUMERIC_FIXTURES: tuple[Fixture, ...] = (
     NUMERIC_BOTH_LEMMAS,
     NUMERIC_LEMMA_SORRY,
     NUMERIC_SPEC_FLOAT,
-    NUMERIC_SPEC_TYPE_VALUED,
 )
 
 

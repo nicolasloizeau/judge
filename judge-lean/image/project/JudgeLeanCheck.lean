@@ -35,8 +35,8 @@ failed (bad arguments, no toolchain), never "the solution is wrong".
   nonce, of type `Spec` with value `answer` is sent to the kernel. If the
   kernel accepts it and its transitive axioms are all allowlisted, `ok` is
   true. For a numeric `Spec`, the solution also declares `value : T`; the
-  kernel checks its type, reduces it to a literal (reported as `value`), and
-  the fresh theorem has type `Spec value`.
+  kernel reduces it to a literal (reported as `value`), and the fresh theorem
+  has type `Spec value`.
 
 Only the two untrusted modules are replayed. Mathlib and the core library are
 trusted as part of the digest-pinned image.
@@ -235,11 +235,11 @@ def directionStatement (ty : NumTy) (maximise : Bool) : Expr :=
       (.forallE `h (leExpr ty (.bvar 1) (.bvar 0))
         (.forallE `ha hyp concl .default) .default) .default) .default
 
-partial def natLit? (env : Kernel.Environment) (e : Expr) : Option Nat := do
+/-- The kernel's whnf of a closed `Nat` is a literal (it folds `Nat.succ`,
+`Nat.zero` and the GMP-accelerated operations). -/
+def natLit? (env : Kernel.Environment) (e : Expr) : Option Nat := do
   match ← whnf? env e with
   | .lit (.natVal n) => some n
-  | .const ``Nat.zero [] => some 0
-  | .app (.const ``Nat.succ []) a => (· + 1) <$> natLit? env a
   | _ => none
 
 def intLit? (env : Kernel.Environment) (e : Expr) : Option Int := do
@@ -375,27 +375,18 @@ def checkVerifier (nonce : String) (allow : Array Name) : IO Report := do
     return { ok := false, axioms := axioms.map toString, specIsProp, direction, valueType
              why := s!"verifier depends on disallowed axioms: {bad}" }
 
-/-- The solution's `value : ty`, type-checked by the kernel and reduced to a
-literal, or an explanation. -/
-def readValue (l : Loaded) (nonce : String) (ty : NumTy) : IO (Except String String) := do
+/-- The solution's `value` reduced by the kernel to a literal of `ty`, or an
+explanation. Its type is checked when the kernel checks `answer : Spec value`. -/
+def readValue (l : Loaded) (ty : NumTy) : Except String String := do
   let some v := l.env.find? `value
-    | return .error "solution defines no root-level constant `value`"
+    | throw "solution defines no root-level constant `value`"
   unless l.solutionConsts.contains `value do
-    return .error "`value` is not declared by the Solution module itself"
-  if v.isUnsafe then return .error "`value` must not be `unsafe`"
-  unless v.levelParams.isEmpty do return .error "`value` must not be universe-polymorphic"
-  let name := judgeName "value" nonce
-  let decl : Declaration := .defnDecl
-    { name, levelParams := [], type := .const ty.typeName [], value := .const `value [],
-      hints := .opaque, safety := .safe, all := [name] }
-  match l.env.addDeclCore 0 0 decl none with
-  | .error ex =>
-    let msg ← kernelMessage l.env ex
-    return .error s!"`value` is not a {ty.label}: {msg}"
-  | .ok _ => pure ()
-  match literal? l.env ty (.const `value []) with
-  | some lit => return .ok lit
-  | none => return .error s!"`value` does not reduce to a {ty.label} literal"
+    throw "`value` is not declared by the Solution module itself"
+  if v.isUnsafe then throw "`value` must not be `unsafe`"
+  unless v.levelParams.isEmpty do throw "`value` must not be universe-polymorphic"
+  let some lit := literal? l.env ty (.const `value [])
+    | throw s!"`value` does not reduce to a {ty.label} literal"
+  return lit
 
 def checkSolution (nonce : String) (allow : Array Name) : IO Report := do
   let l ← load (withSolution := true)
@@ -414,7 +405,7 @@ def checkSolution (nonce : String) (allow : Array Name) : IO Report := do
     | .error why => return { ok := false, why, axioms := #[] }
     | .ok maximise => direction := directionLabel maximise
     valueType := ty.label
-    match ← readValue l nonce ty with
+    match readValue l ty with
     | .error why => return { ok := false, why, axioms := #[], direction, valueType }
     | .ok lit => value := lit
     specType := .app (.const `Spec []) (.const `value [])
