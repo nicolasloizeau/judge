@@ -24,7 +24,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
 from judge.core.backend import Backend
-from judge.core.types import Budget, Direction, Reason, Value, Verdict, check_value, format_value
+from judge.core.types import Budget, Direction, Reason, Value, Verdict, check_value, encode_value
 
 DEFAULT_BUDGET = Budget(
     wall_s=10.0,
@@ -123,9 +123,9 @@ class CaseResult:
         want = "|".join(sorted(r.value for r in self.fixture.expected))
         got = self.verdict.reason.value
         if self.verdict.value is not None:
-            got += f" y={format_value(self.verdict.value)}"
+            got += f" y={encode_value(self.verdict.value)}"
         if self.fixture.value is not None:
-            want += f" y={format_value(self.fixture.value)}"
+            want += f" y={encode_value(self.fixture.value)}"
         line = (
             f"{self.status}  {self.fixture.name:<28} "
             f"got={got:<18} want={want}  {self.elapsed_s:5.2f}s"
@@ -185,6 +185,26 @@ class SelftestReport:
         return "\n".join(lines)
 
 
+def run_fixture(backend: Backend, fixture: Fixture, budget: Budget = DEFAULT_BUDGET) -> CaseResult:
+    """Run one fixture against ``backend`` (under its own budget if it has one).
+
+    A fixture that needs isolation the backend does not provide is skipped.
+    """
+    if fixture.requires_isolation and not backend.provides_isolation:
+        return CaseResult(
+            fixture=fixture,
+            verdict=None,
+            elapsed_s=0.0,
+            skipped=True,
+            skip_reason=f"{backend.name} provides no isolation",
+        )
+    started = time.monotonic()
+    verdict = backend.run(
+        fixture.verifier_src, fixture.solution, fixture.budget or budget, seed=fixture.seed
+    )
+    return CaseResult(fixture=fixture, verdict=verdict, elapsed_s=time.monotonic() - started)
+
+
 def run_selftest(
     backend: Backend,
     fixtures: Sequence[Fixture],
@@ -199,25 +219,7 @@ def run_selftest(
     """
     results: list[CaseResult] = []
     for fixture in fixtures:
-        if fixture.requires_isolation and not backend.provides_isolation:
-            result = CaseResult(
-                fixture=fixture,
-                verdict=None,
-                elapsed_s=0.0,
-                skipped=True,
-                skip_reason=f"{backend.name} provides no isolation",
-            )
-        else:
-            started = time.monotonic()
-            verdict = backend.run(
-                fixture.verifier_src,
-                fixture.solution,
-                fixture.budget or budget,
-                seed=fixture.seed,
-            )
-            result = CaseResult(
-                fixture=fixture, verdict=verdict, elapsed_s=time.monotonic() - started
-            )
+        result = run_fixture(backend, fixture, budget)
         results.append(result)
         if on_result is not None:
             on_result(result)

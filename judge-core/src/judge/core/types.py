@@ -58,9 +58,6 @@ class Direction(StrEnum):
     MIN = "min"
     MAX = "max"
 
-    def __str__(self) -> str:  # pragma: no cover - trivial
-        return self.value
-
 
 Value = int | float | Fraction
 """What a numeric verifier reports: ``int`` or ``float`` from ``judge-python``,
@@ -112,7 +109,8 @@ def check_value(value: object) -> Value:
 
 
 def encode_value(value: Value) -> int | float | str:
-    """JSON-ready form: ints and floats as numbers, a fraction as ``"num/den"``."""
+    """JSON-ready form: ints and floats as numbers, a fraction as ``"num/den"``.
+    ``str()`` of it is the human-readable rendering (no float digit is lost)."""
     value = check_value(value)
     if isinstance(value, Fraction):
         return f"{value.numerator}/{value.denominator}"
@@ -125,20 +123,12 @@ def decode_value(raw: object) -> Value:
         match = _FRACTION_RE.match(raw)
         if match is None:
             raise ValueError(f"malformed fraction value {raw[:40]!r}")
-        num, den = match.groups()
-        if len(num) > 4000 or len(den) > 4000:
-            raise ValueError("fraction value too long")
-        if int(den) == 0:
+        # int() itself refuses absurdly long digit strings with ValueError.
+        num, den = int(match[1]), int(match[2])
+        if den == 0:
             raise ValueError("fraction value has a zero denominator")
-        return check_value(Fraction(int(num), int(den)))
+        return check_value(Fraction(num, den))
     return check_value(raw)
-
-
-def format_value(value: Value) -> str:
-    """Human-readable rendering: ``repr`` for floats so no digit is lost."""
-    if isinstance(value, Fraction):
-        return f"{value.numerator}/{value.denominator}"
-    return repr(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -282,7 +272,7 @@ class Verdict:
             f"{mark}  ({self.reason.value})",
         ]
         if self.direction is not None:
-            shown = "-" if self.value is None else format_value(self.value)
+            shown = "-" if self.value is None else encode_value(self.value)
             lines.append(f"  value         : {shown}  ({self.direction.value}imize)")
         lines += [
             f"  seed          : {self.seed}",

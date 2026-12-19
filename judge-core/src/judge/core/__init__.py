@@ -36,6 +36,7 @@ from judge.core.selftest import (
     CaseResult,
     Fixture,
     SelftestReport,
+    run_fixture,
     run_selftest,
 )
 from judge.core.types import (
@@ -51,7 +52,6 @@ from judge.core.types import (
     check_value,
     decode_value,
     encode_value,
-    format_value,
 )
 
 __version__ = "0.1.0"
@@ -89,12 +89,12 @@ __all__ = [
     "encode_value",
     "extract_frame",
     "extract_result",
-    "format_value",
     "frame_line",
     "new_nonce",
     "new_seed",
     "preflight",
     "resolve_seed",
+    "run_fixture",
     "run_process",
     "run_selftest",
     "verdict_from_outcome",

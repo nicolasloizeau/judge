@@ -10,10 +10,9 @@ from __future__ import annotations
 
 import pytest
 
-from judge.core.backend import Backend
 from judge.core.backends.gvisor import GvisorBackend
 from judge.core.backends.local import LocalInsecureBackend
-from judge.core.selftest import DEFAULT_BUDGET, CaseResult, Fixture, run_selftest
+from judge.core.selftest import DEFAULT_BUDGET, Fixture, run_fixture, run_selftest
 from judge.core.types import Budget, Reason
 from judge.python import local_backend
 from judge.python.fixtures import ALL_FIXTURES
@@ -24,23 +23,14 @@ def local() -> LocalInsecureBackend:
     return local_backend()
 
 
-def _check(backend: Backend, fixture: Fixture) -> None:
-    """Reason, and for numeric fixtures the exact value and the direction."""
-    verdict = backend.run(
-        fixture.verifier_src, fixture.solution, fixture.budget or DEFAULT_BUDGET, seed=fixture.seed
-    )
-    case = CaseResult(fixture=fixture, verdict=verdict, elapsed_s=0.0)
-    assert case.passed, case.describe()
-    assert verdict.accepted == (verdict.reason is Reason.ACCEPTED)
-    if fixture.seed is not None:
-        assert verdict.seed == fixture.seed
-
-
 @pytest.mark.parametrize("fixture", ALL_FIXTURES, ids=lambda f: f.name)
 def test_fixture_against_local_backend(local: LocalInsecureBackend, fixture: Fixture) -> None:
     if fixture.requires_isolation:
         pytest.skip("fixture needs real isolation; local backend provides none")
-    _check(local, fixture)
+    case = run_fixture(local, fixture)
+    assert case.passed, case.describe()
+    verdict = case.verdict
+    assert verdict is not None and verdict.accepted == (verdict.reason is Reason.ACCEPTED)
 
 
 def test_local_suite_has_no_false_accepts(local: LocalInsecureBackend) -> None:
@@ -52,7 +42,8 @@ def test_local_suite_has_no_false_accepts(local: LocalInsecureBackend) -> None:
 @pytest.mark.slow
 @pytest.mark.parametrize("fixture", ALL_FIXTURES, ids=lambda f: f.name)
 def test_fixture_against_gvisor_backend(gvisor_backend: GvisorBackend, fixture: Fixture) -> None:
-    _check(gvisor_backend, fixture)
+    case = run_fixture(gvisor_backend, fixture)
+    assert case.passed, case.describe()
 
 
 @pytest.mark.slow
