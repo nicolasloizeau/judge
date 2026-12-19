@@ -49,7 +49,15 @@ from judge.core.backends.gvisor import DEFAULT_GRACE_S, GvisorBackend
 from judge.core.backends.local import ProcessLimits, run_process
 from judge.core.policy import DEFAULT_POLICY, BindMount, SandboxPolicy
 from judge.core.protocol import RawOutcome, extract_frame, new_nonce, truncate_detail
-from judge.core.types import Budget, Reason, Verdict
+from judge.core.types import (
+    Budget,
+    Direction,
+    Reason,
+    Value,
+    Verdict,
+    check_value,
+    decode_value,
+)
 from judge.lean.header import DEFAULT_ALLOW, HeaderError, merged_allowlist, parse_allow_header
 from judge.lean.image import (
     CHECKER_RELPATH,
@@ -144,14 +152,28 @@ def harness_args(
 # -- the checker's report -----------------------------------------------------
 
 
+def parse_value(literal: str) -> Value:
+    """The checker's literal as a verdict value: ``num/den`` (a ``Rat``) is a
+    :class:`~fractions.Fraction`, anything else (``Nat`` / ``Int``) an ``int``.
+    ``ValueError`` if it is neither, or exceeds
+    :data:`~judge.core.types.MAX_VALUE_BITS`."""
+    return decode_value(literal) if "/" in literal else check_value(int(literal))
+
+
 @dataclass(frozen=True, slots=True)
 class CheckerReport:
-    """What ``judge-lean-check`` printed, framed with the run's nonce."""
+    """What ``judge-lean-check`` printed, framed with the run's nonce.
+
+    For a numeric ``Spec``, ``direction`` is set (both modes) and ``value`` is
+    the literal ``value`` reduced to (solution mode).
+    """
 
     ok: bool
     why: str
     axioms: tuple[str, ...]
     spec_is_prop: bool
+    direction: Direction | None = None
+    value: str = ""
 
     @classmethod
     def from_payload(cls, data: dict[str, Any]) -> CheckerReport:
@@ -161,11 +183,14 @@ class CheckerReport:
         axioms = data.get("axioms", [])
         if not isinstance(axioms, list):
             raise ValueError("checker report: 'axioms' is not a list")
+        direction = str(data.get("direction", ""))
         return cls(
             ok=ok,
             why=truncate_detail(str(data.get("why", ""))),
             axioms=tuple(str(a) for a in axioms),
             spec_is_prop=data.get("specIsProp") is True,
+            direction=Direction(direction) if direction else None,
+            value=str(data.get("value", "")),
         )
 
 
@@ -332,15 +357,24 @@ class LeanBackendBase:
 
     # -- the contract ---------------------------------------------------------
 
-    def run(self, verifier_src: str, solution: str, budget: Budget) -> Verdict:
+    def run(
+        self, verifier_src: str, solution: str, budget: Budget, *, seed: int | None = None
+    ) -> Verdict:
+        """``seed`` is accepted for interface parity and ignored: a Lean
+        verification has no randomness, and its verdict records ``0``."""
+        del seed
         budget.validate()
         nonce = new_nonce()
         host = self.host_info()
         digest = self.image_digest()
         solution_bytes = len(solution.encode("utf-8", "surrogatepass"))
         usage = _Usage()
+        # Known once the verifier has been checked: None for a boolean Spec.
+        direction: Direction | None = None
 
-        def verdict(reason: Reason, detail: str, **extra: Any) -> Verdict:
+        def verdict(
+            reason: Reason, detail: str, value: Value | None = None, **extra: Any
+        ) -> Verdict:
             host_info = dict(host)
             host_info.update(extra)
             return Verdict.make(
@@ -350,6 +384,8 @@ class LeanBackendBase:
                 image_digest=digest,
                 host=host_info,
                 detail=truncate_detail(detail),
+                value=value,
+                direction=direction,
             )
 
         if solution_bytes > budget.max_solution_bytes:
@@ -384,6 +420,7 @@ class LeanBackendBase:
                 return verdict(*report, stage=CHECK_VERIFIER.name)
             if not report.ok:
                 return verdict(Reason.BUILD_FAILED, report.why, stage=CHECK_VERIFIER.name)
+            direction = report.direction
 
             # Stage 2: elaborate the solution. Its stdout is never read.
             _write_source(scratch.solution / f"{MODULE_SOLUTION}.lean", solution)
@@ -401,14 +438,27 @@ class LeanBackendBase:
             report = self._checker_report(raw, nonce)
             if isinstance(report, tuple):
                 return verdict(*report, stage=CHECK_SOLUTION.name)
-            extra = {
+            extra: dict[str, Any] = {
                 "stage": CHECK_SOLUTION.name,
                 "axioms": list(report.axioms),
                 "spec_is_prop": report.spec_is_prop,
             }
-            if report.ok:
+            if not report.ok:
+                # Includes solutions that never load (a failed replay, a
+                # duplicate declaration): such a report has no kind at all.
+                return verdict(Reason.REJECTED, report.why, **extra)
+            if report.direction is not direction or (direction is None and report.value):
+                # The verifier olean is read-only after stage 1: two checker
+                # runs over it disagreeing on an *accepting* report is the
+                # checker failing, never a verdict.
+                return verdict(Reason.CRASH, "checker stages disagree about the Spec", **extra)
+            if direction is None:
                 return verdict(Reason.ACCEPTED, "", **extra)
-            return verdict(Reason.REJECTED, report.why, **extra)
+            try:
+                value = parse_value(report.value)
+            except ValueError as exc:  # e.g. beyond MAX_VALUE_BITS
+                return verdict(Reason.REJECTED, f"`value` is not usable: {exc}", **extra)
+            return verdict(Reason.ACCEPTED, "", value, **extra)
         finally:
             scratch.cleanup()
 

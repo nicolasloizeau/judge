@@ -93,7 +93,18 @@ def test_verify_json_output_is_machine_readable(
     payload = json.loads(capsys.readouterr().out)
     assert payload["accepted"] is True
     assert payload["reason"] == "ACCEPTED"
-    assert set(payload) == {"accepted", "reason", "used", "seed", "image_digest", "host", "detail"}
+    assert set(payload) == {
+        "accepted",
+        "reason",
+        "used",
+        "seed",
+        "image_digest",
+        "host",
+        "detail",
+        "value",
+        "direction",
+    }
+    assert payload["value"] is None and payload["direction"] is None
 
 
 def test_missing_verifier_file_is_a_clean_error(

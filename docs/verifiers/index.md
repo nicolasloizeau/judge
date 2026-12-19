@@ -19,6 +19,10 @@ Only the contents of `verifier_src` change. Pick your language:
 | [Python](python.md) | `judge-python` | `verify(solution: str, rng) -> bool` | `numpy`, `scipy`, `sympy`, `mpmath` |
 | [Lean](lean.md) | `judge-lean` | `Spec : Sort u`; the solution defines `answer : Spec` | Lean core, Mathlib |
 
+Both languages also support **numeric** verifiers, which score a feasible solution
+instead of accepting or rejecting it — `minimize` / `maximize` in Python,
+`Spec : T → Prop` with a direction lemma in Lean. See [Numeric results](numeric.md).
+
 Adding a language means adding a package and a row here — see [Adding a
 language](../development.md#adding-a-language).
 
@@ -30,7 +34,8 @@ rather than in any one language's support:
 **Acceptance requires the language's exact notion of "yes".** Not "something
 truthy". In Python it is the `True` singleton, so `1` and `numpy.True_` are
 rejections; in Lean it is the kernel accepting `answer : Spec` under the axiom
-allowlist. Check your language's page.
+allowlist. Check your language's page. For a numeric verifier, "yes" is a
+well-formed number — and the number is exactly the one the verifier produced.
 
 **One budget covers everything.** The verifier and the solution share the wall
 clock, the CPU time and the memory. No attribution between them, no partial
@@ -58,7 +63,8 @@ them accept. See [Verdicts](../verdicts.md).
 | Sandbox image | one image and tag per language |
 | The adversarial fixture set | each language can be attacked differently |
 | Build stages | compiled languages bring `BUILD_FAILED` into play |
-| Randomness | Python draws a seed per run; Lean has none and records `seed = 0` |
+| Randomness | Python draws a seed per run unless the caller fixes one; Lean has none and records `seed = 0` |
+| Numeric values | Python reports `int` / `float`; Lean reports `int` / `Fraction` |
 
 Everything else — `run()`, `Budget`, `Verdict`, `Reason`, the sandbox policy, the
 backends, the selftest harness, the wire protocol — is shared. If you have read one

@@ -19,7 +19,12 @@ failed (bad arguments, no toolchain), never "the solution is wrong".
 
 * `--mode verifier`: import `Verifier` and replay it. `Spec` must exist at the
   root, be safe, have no universe parameters, and its type must reduce to a
-  `Sort`. Every axiom any of the verifier's declarations depends on must be on
+  `Sort` (a boolean problem) or to `T → Prop` with `T` one of `Nat`, `Int`,
+  `Rat` (a numeric problem). A numeric verifier must also prove exactly one of
+  `Spec.mono : ∀ a b : T, a ≤ b → Spec a → Spec b` (minimise) or
+  `Spec.anti : ∀ a b : T, a ≤ b → Spec b → Spec a` (maximise); the checker
+  builds that statement itself and asks the kernel to accept the lemma at it.
+  Every axiom any of the verifier's declarations depends on must be on
   the allowlist, and every allowlisted name must be an axiom of the *imported*
   (trusted) environment -- so a verifier cannot allowlist a name a solution
   could then declare for itself.
@@ -29,7 +34,9 @@ failed (bad arguments, no toolchain), never "the solution is wrong".
   theorem (if `Spec : Prop`) or definition (otherwise), named after the per-run
   nonce, of type `Spec` with value `answer` is sent to the kernel. If the
   kernel accepts it and its transitive axioms are all allowlisted, `ok` is
-  true.
+  true. For a numeric `Spec`, the solution also declares `value : T`; the
+  kernel reduces it to a literal (reported as `value`), and the fresh theorem
+  has type `Spec value`.
 
 Only the two untrusted modules are replayed. Mathlib and the core library are
 trusted as part of the digest-pinned image.
@@ -46,6 +53,11 @@ structure Report where
   why : String
   axioms : Array String
   specIsProp : Bool := false
+  /-- `"min"` / `"max"` for a numeric `Spec`, `""` for a boolean one. -/
+  direction : String := ""
+  /-- The literal `value` reduced to: decimal for `Nat` / `Int`, `num/den`
+  for `Rat` (always with the `/`, so the shape says which). -/
+  value : String := ""
   deriving ToJson
 
 structure Args where
@@ -77,10 +89,12 @@ where
       go rest mode nonce (some names.toArray)
     | arg :: _, _, _, _ => throw s!"unexpected argument {arg}\n{usage}"
 
-/-- Name of the declaration the kernel is asked to accept. Reserved and
+/-- Name of a declaration the kernel is asked to accept. Reserved and
 per-run, so an untrusted module cannot pre-declare it. -/
-def checkName (nonce : String) : Name :=
-  Name.mkStr (Name.mkStr .anonymous "_judge") s!"check_{nonce}"
+def judgeName (what nonce : String) : Name :=
+  Name.mkStr (Name.mkStr .anonymous "_judge") s!"{what}_{nonce}"
+
+def checkName (nonce : String) : Name := judgeName "check" nonce
 
 /-- Read every part of a module's `.olean` from the search path, without
 importing it. Mirrors the private `readModuleDataPartsOfMod` in core. -/
@@ -139,12 +153,93 @@ def kernelMessage (env : Kernel.Environment) (ex : Kernel.Exception) : IO String
   let _ := env
   return msg
 
-/-- `Sort u` after kernel reduction, or an explanation. -/
-def sortOfSpec (kenv : Kernel.Environment) (spec : ConstantInfo) : Except String Level := do
-  match Kernel.whnf (.ofKernelEnv kenv) {} spec.type with
-  | .error _ => throw "the type of `Spec` does not reduce"
-  | .ok (.sort u) => pure u
-  | .ok _ => throw "`Spec` must be a type or a proposition (`Spec : Sort u`)"
+/-! ## Numeric problems -/
+
+/-- A number type a numeric `Spec` may be a predicate on, with the core `LE`
+instance the checker's own statements use. A verifier written against
+Mathlib's order on these types is accepted as long as the kernel finds its
+instance definitionally equal to this one. -/
+structure NumTy where
+  type : Name
+  le : Name
+
+def numTypes : List NumTy :=
+  [⟨``Nat, ``instLENat⟩, ⟨``Int, ``Int.instLEInt⟩, ⟨``Rat, ``Rat.instLE⟩]
+
+/-- What `Spec` states: a sort (boolean problem) or a predicate on a number. -/
+inductive SpecKind where
+  | sort (u : Level)
+  | numeric (ty : NumTy)
+
+def SpecKind.isProp : SpecKind → Bool
+  | .sort u => u.normalize.isZero
+  | .numeric _ => false
+
+def whnf? (env : Kernel.Environment) (e : Expr) : Option Expr :=
+  match Kernel.whnf (.ofKernelEnv env) {} e with
+  | .ok e => some e
+  | .error _ => none
+
+/-- What `Spec`'s type reduces to, or an explanation. -/
+def kindOfSpec (kenv : Kernel.Environment) (spec : ConstantInfo) : Except String SpecKind := do
+  let bad := "`Spec` must be a type, a proposition, or a predicate `T → Prop` on ℕ, ℤ or ℚ"
+  match whnf? kenv spec.type with
+  | none => throw "the type of `Spec` does not reduce"
+  | some (.sort u) => pure (.sort u)
+  | some (.forallE _ dom body _) =>
+    let some (.const t []) := whnf? kenv dom | throw bad
+    let some ty := numTypes.find? (·.type == t) | throw bad
+    if body.hasLooseBVars then throw bad  -- a dependent arrow is not `T → Prop`
+    match whnf? kenv body with
+    | some (.sort u) => if u.normalize.isZero then pure (.numeric ty) else throw bad
+    | _ => throw bad
+  | some _ => throw bad
+
+/-- `a ≤ b` at `ty`, with the core instance. -/
+def leExpr (ty : NumTy) (a b : Expr) : Expr :=
+  mkApp4 (.const ``LE.le [.zero]) (.const ty.type []) (.const ty.le []) a b
+
+/-- The statement a direction lemma must prove, built here rather than read
+from the verifier, so the verifier cannot get the inequality the wrong way
+round:
+
+* minimise (`Spec.mono`): `∀ a b : T, a ≤ b → Spec a → Spec b`
+* maximise (`Spec.anti`): `∀ a b : T, a ≤ b → Spec b → Spec a` -/
+def directionStatement (ty : NumTy) (maximise : Bool) : Expr :=
+  let T := Expr.const ty.type []
+  let spec (e : Expr) := Expr.app (.const `Spec []) e
+  -- de Bruijn: under `a b h`, a = #2, b = #1; under `a b h ha`, a = #3, b = #2.
+  let hyp := spec (.bvar (if maximise then 1 else 2))
+  let concl := spec (.bvar (if maximise then 3 else 2))
+  .forallE `a T
+    (.forallE `b T
+      (.forallE `h (leExpr ty (.bvar 1) (.bvar 0))
+        (.forallE `ha hyp concl .default) .default) .default) .default
+
+/-- The kernel's whnf of a closed `Nat` is a literal (it folds `Nat.succ`,
+`Nat.zero` and the GMP-accelerated operations). -/
+def natLit? (env : Kernel.Environment) (e : Expr) : Option Nat := do
+  match ← whnf? env e with
+  | .lit (.natVal n) => some n
+  | _ => none
+
+def intLit? (env : Kernel.Environment) (e : Expr) : Option Int := do
+  match ← whnf? env e with
+  | .app (.const ``Int.ofNat []) a => Int.ofNat <$> natLit? env a
+  | .app (.const ``Int.negSucc []) a => Int.negSucc <$> natLit? env a
+  | _ => none
+
+/-- `value` reduced by the kernel to a literal, rendered as the report shows it. -/
+def literal? (env : Kernel.Environment) (ty : NumTy) (e : Expr) : Option String := do
+  if ty.type == ``Nat then toString <$> natLit? env e
+  else if ty.type == ``Int then toString <$> intLit? env e
+  else
+    let r ← whnf? env e
+    guard (r.isAppOfArity ``Rat.mk' 4)
+    let args := r.getAppArgs
+    let num ← intLit? env args[0]!
+    let den ← natLit? env args[1]!
+    pure s!"{num}/{den}"
 
 /-- Axioms outside the allowlist, or outside the trusted imported environment. -/
 def disallowed (base : Kernel.Environment) (allow : Array Name) (axioms : Array Name) :
@@ -179,7 +274,7 @@ def load (withSolution : Bool) : IO Loaded := do
     kenv ← kenv.replay solutionConsts
   return { base, env := kenv, verifierConsts, solutionConsts }
 
-def checkSpec (l : Loaded) : Except String (ConstantInfo × Level) := do
+def checkSpec (l : Loaded) : Except String (ConstantInfo × SpecKind) := do
   let some spec := l.env.find? `Spec
     | throw "verifier defines no root-level constant `Spec`"
   unless l.verifierConsts.contains `Spec do
@@ -187,14 +282,59 @@ def checkSpec (l : Loaded) : Except String (ConstantInfo × Level) := do
   if spec.isUnsafe then throw "`Spec` must not be `unsafe`"
   unless spec.levelParams.isEmpty do
     throw "`Spec` must not be universe-polymorphic"
-  let u ← sortOfSpec l.env spec
-  return (spec, u)
+  let kind ← kindOfSpec l.env spec
+  return (spec, kind)
 
-def checkVerifier (allow : Array Name) : IO Report := do
+/-- Which direction lemma the *verifier* declares: `false` for `Spec.mono`
+(minimise), `true` for `Spec.anti` (maximise). Exactly one is required. A
+solution declaring either name changes nothing: only the verifier's count. -/
+def directionOf (l : Loaded) : Except String Bool := do
+  let mono := l.verifierConsts.contains `Spec.mono
+  let anti := l.verifierConsts.contains `Spec.anti
+  match mono, anti with
+  | true, false => pure false
+  | false, true => pure true
+  | true, true => throw "verifier declares both `Spec.mono` and `Spec.anti`; declare exactly one"
+  | false, false =>
+    throw "a numeric `Spec` needs `Spec.mono` (minimise) or `Spec.anti` (maximise)"
+
+def directionLabel (maximise : Bool) : String := if maximise then "max" else "min"
+
+/-- The kernel accepts the verifier's direction lemma at the statement the
+checker built, or an explanation of why not. -/
+def checkDirection (l : Loaded) (nonce : String) (ty : NumTy) (maximise : Bool) :
+    IO (Except String Unit) := do
+  let lemmaName : Name := if maximise then `Spec.anti else `Spec.mono
+  let some lem := l.env.find? lemmaName
+    | return .error s!"`{lemmaName}` is missing"
+  if lem.isUnsafe then return .error s!"`{lemmaName}` must not be `unsafe`"
+  unless lem.levelParams.isEmpty do
+    return .error s!"`{lemmaName}` must not be universe-polymorphic"
+  let name := judgeName "direction" nonce
+  let decl : Declaration := .thmDecl
+    { name, levelParams := [], type := directionStatement ty maximise,
+      value := .const lemmaName [], all := [name] }
+  match l.env.addDeclCore 0 0 decl none with
+  | .ok _ => return .ok ()
+  | .error ex =>
+    let msg ← kernelMessage l.env ex
+    let want := if maximise then "∀ a b, a ≤ b → Spec b → Spec a"
+      else "∀ a b, a ≤ b → Spec a → Spec b"
+    return .error s!"`{lemmaName}` does not prove `{want}` at {ty.type}: {msg}"
+
+def checkVerifier (nonce : String) (allow : Array Name) : IO Report := do
   let l ← load (withSolution := false)
   match checkSpec l with
   | .error why => return { ok := false, why, axioms := #[] }
-  | .ok (_, u) =>
+  | .ok (_, kind) =>
+    let mut direction := ""
+    if let .numeric ty := kind then
+      match directionOf l with
+      | .error why => return { ok := false, why, axioms := #[] }
+      | .ok maximise =>
+        match ← checkDirection l nonce ty maximise with
+        | .error why => return { ok := false, why, axioms := #[] }
+        | .ok () => direction := directionLabel maximise
     for a in allow do
       unless l.base.find? a matches some (.axiomInfo _) do
         return { ok := false, axioms := #[]
@@ -205,48 +345,75 @@ def checkVerifier (allow : Array Name) : IO Report := do
         used := used.insert a
     let axioms := used.toArray.qsort Name.lt
     let bad := disallowed l.base allow axioms
+    let specIsProp := kind.isProp
     if bad.isEmpty then
-      return { ok := true, why := "", axioms := axioms.map toString, specIsProp := u.isZero }
-    return { ok := false, axioms := axioms.map toString, specIsProp := u.isZero
+      return { ok := true, why := "", axioms := axioms.map toString, specIsProp, direction }
+    return { ok := false, axioms := axioms.map toString, specIsProp, direction
              why := s!"verifier depends on disallowed axioms: {bad}" }
+
+/-- The solution's `value` reduced by the kernel to a literal of `ty`, or an
+explanation. Its type is checked when the kernel checks `answer : Spec value`. -/
+def readValue (l : Loaded) (ty : NumTy) : Except String String := do
+  let some v := l.env.find? `value
+    | throw "solution defines no root-level constant `value`"
+  unless l.solutionConsts.contains `value do
+    throw "`value` is not declared by the Solution module itself"
+  if v.isUnsafe then throw "`value` must not be `unsafe`"
+  unless v.levelParams.isEmpty do throw "`value` must not be universe-polymorphic"
+  let some lit := literal? l.env ty (.const `value [])
+    | throw s!"`value` does not reduce to a {ty.type} literal"
+  return lit
 
 def checkSolution (nonce : String) (allow : Array Name) : IO Report := do
   let l ← load (withSolution := true)
-  let (_, u) ← match checkSpec l with
+  let (_, kind) ← match checkSpec l with
     | .error why => return { ok := false, why, axioms := #[] }
     | .ok r => pure r
-  let specIsProp := u.isZero
+  let specIsProp := kind.isProp
+  -- For a numeric `Spec`: the direction (already checked against its lemma in
+  -- the verifier stage, whose olean has been read-only since) and `value`.
+  let mut direction := ""
+  let mut value := ""
+  let mut specType : Expr := .const `Spec []
+  if let .numeric ty := kind then
+    match directionOf l with
+    | .error why => return { ok := false, why, axioms := #[] }
+    | .ok maximise => direction := directionLabel maximise
+    match readValue l ty with
+    | .error why => return { ok := false, why, axioms := #[], direction }
+    | .ok lit => value := lit
+    specType := .app (.const `Spec []) (.const `value [])
+  let fail (why : String) (axioms : Array String := #[]) : Report :=
+    { ok := false, why, axioms, specIsProp, direction, value }
   let some answer := l.env.find? `answer
-    | return { ok := false, why := "solution defines no root-level constant `answer`",
-               axioms := #[], specIsProp }
+    | return fail "solution defines no root-level constant `answer`"
   unless l.solutionConsts.contains `answer do
-    return { ok := false, why := "`answer` is not declared by the Solution module itself",
-             axioms := #[], specIsProp }
+    return fail "`answer` is not declared by the Solution module itself"
   if answer.isUnsafe then
-    return { ok := false, why := "`answer` must not be `unsafe`", axioms := #[], specIsProp }
+    return fail "`answer` must not be `unsafe`"
   unless answer.levelParams.isEmpty do
-    return { ok := false, why := "`answer` must not be universe-polymorphic",
-             axioms := #[], specIsProp }
+    return fail "`answer` must not be universe-polymorphic"
   let name := checkName nonce
-  let val : ConstantVal := { name, levelParams := [], type := .const `Spec [] }
+  let val : ConstantVal := { name, levelParams := [], type := specType }
+  -- `Spec value` is a proposition, so a numeric answer is a theorem too.
   let decl : Declaration :=
-    if specIsProp then
+    if specIsProp || !direction.isEmpty then
       .thmDecl { val with value := .const `answer [], all := [name] }
     else
       .defnDecl { val with value := .const `answer [], hints := .opaque, safety := .safe,
                            all := [name] }
+  let stated := if direction.isEmpty then "Spec" else "Spec value"
   match l.env.addDeclCore 0 0 decl none with
   | .error ex =>
     let msg ← kernelMessage l.env ex
-    return { ok := false, why := s!"kernel rejected `answer : Spec`: {msg}", axioms := #[],
-             specIsProp }
+    return fail s!"kernel rejected `answer : {stated}`: {msg}"
   | .ok env' =>
     let axioms := collectAxioms env' name
     let bad := disallowed l.base allow axioms
     if bad.isEmpty then
-      return { ok := true, why := "", axioms := axioms.map toString, specIsProp }
-    return { ok := false, why := s!"`answer` depends on disallowed axioms: {bad}",
-             axioms := axioms.map toString, specIsProp }
+      return { ok := true, why := "", axioms := axioms.map toString, specIsProp,
+               direction, value }
+    return fail s!"`answer` depends on disallowed axioms: {bad}" (axioms.map toString)
 
 def emit (nonce : String) (r : Report) : IO Unit := do
   let out ← IO.getStdout
@@ -263,7 +430,7 @@ def main (argv : List String) : IO UInt32 := do
   -- *result*, reported on stdout with exit 0. Only this program's own failures
   -- (above) exit nonzero.
   let report ← try
-      if args.mode == "verifier" then checkVerifier args.allow
+      if args.mode == "verifier" then checkVerifier args.nonce args.allow
       else checkSolution args.nonce args.allow
     catch e =>
       pure { ok := false, why := s!"{e}", axioms := #[] }

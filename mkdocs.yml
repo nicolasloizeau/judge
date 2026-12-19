@@ -66,6 +66,7 @@ nav:
       - Overview: verifiers/index.md
       - Python: verifiers/python.md
       - Lean: verifiers/lean.md
+      - Numeric results: verifiers/numeric.md
   - Verdicts: verdicts.md
   - CLI: cli.md
   - Python API: api.md

@@ -65,6 +65,8 @@ def test_verdict_json_is_stable_and_complete() -> None:
         "image_digest": "sha256:x",
         "host": {"backend": "t"},
         "detail": "",
+        "value": None,
+        "direction": None,
     }
 
 

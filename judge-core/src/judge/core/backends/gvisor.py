@@ -27,11 +27,12 @@ from judge.core.protocol import (
     RawOutcome,
     Request,
     new_nonce,
-    new_seed,
+    preflight,
+    resolve_seed,
     truncate_detail,
     verdict_from_outcome,
 )
-from judge.core.types import Budget, Reason, Verdict
+from judge.core.types import Budget, ContractReader, Verdict
 
 log = logging.getLogger(__name__)
 
@@ -53,8 +54,12 @@ class GvisorBackend:
         runtime: str = "runsc",
         docker: str = "docker",
         grace_s: float = DEFAULT_GRACE_S,
+        contract: ContractReader | None = None,
     ) -> None:
+        """``contract`` picks the harness' entry point from the verifier source
+        (:data:`~judge.core.types.ContractReader`); without one, all are boolean."""
         self.image = image
+        self.contract = contract
         self.policy = policy
         self.runtime = runtime
         self.docker = docker
@@ -93,22 +98,25 @@ class GvisorBackend:
 
     # -- the contract --------------------------------------------------------
 
-    def run(self, verifier_src: str, solution: str, budget: Budget) -> Verdict:
+    def run(
+        self, verifier_src: str, solution: str, budget: Budget, *, seed: int | None = None
+    ) -> Verdict:
         budget.validate()
-        seed = new_seed()
+        seed = resolve_seed(seed)
         nonce = new_nonce()
         host = self.host_info()
         digest = self.image_digest()
         solution_bytes = len(solution.encode("utf-8", "surrogatepass"))
 
-        if solution_bytes > budget.max_solution_bytes:
+        direction, early = preflight(self.contract, verifier_src, solution_bytes, budget)
+        if early is not None:
             return Verdict.make(
-                Reason.SOLUTION_TOO_LARGE,
+                early[0],
                 used=Budget(0.0, 0.0, 0, solution_bytes),
                 seed=seed,
                 image_digest=digest,
                 host=host,
-                detail=f"{solution_bytes} > max_solution_bytes={budget.max_solution_bytes}",
+                detail=early[1],
             )
 
         request = Request(
@@ -118,6 +126,7 @@ class GvisorBackend:
             solution=solution,
             budget=budget,
             pids_limit=self.policy.pids_limit,
+            direction=direction,
         )
         raw = self.run_container(budget=budget, stdin=request.encode() + "\n")
 
@@ -134,6 +143,7 @@ class GvisorBackend:
             oom_killed=raw.oom_killed,
             launch_failed=raw.launch_failed,
             detail=raw.detail,
+            direction=direction,
         )
 
     # -- the single-container primitive --------------------------------------

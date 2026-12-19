@@ -24,4 +24,12 @@ class Backend(Protocol):
     depends on real isolation (e.g. "the network is unreachable").
     """
 
-    def run(self, verifier_src: str, solution: str, budget: Budget) -> Verdict: ...
+    def run(
+        self, verifier_src: str, solution: str, budget: Budget, *, seed: int | None = None
+    ) -> Verdict:
+        """Judge ``solution`` against ``verifier_src``.
+
+        ``seed`` fixes the RNG seed instead of drawing a fresh one; a language
+        without randomness ignores it and records ``0``.
+        """
+        ...

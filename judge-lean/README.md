@@ -13,7 +13,10 @@ verdict = run(verifier_src, solution, Budget(300.0, 300.0, 8 << 30, 256 << 10))
 
 A verifier is a Lean module defining a root-level `Spec : Sort u`; a solution is
 a Lean module defining `answer`. `ACCEPTED` iff the Lean kernel accepts
-`answer : Spec` and the proof depends only on allowlisted axioms. See the root
+`answer : Spec` and the proof depends only on allowlisted axioms. A numeric
+verifier instead defines `Spec : T → Prop` (T one of `Nat`, `Int`, `Rat`) and proves
+`Spec.mono` (minimise) or `Spec.anti` (maximise); the solution defines `value : T`
+and proves `answer : Spec value`, and the verdict reports `value`. See the root
 README for the three-stage design, the containment guarantee and the
 reproducibility tuple, and [the docs](https://nicolasloizeau.github.io/judge/verifiers/lean/)
 for how to write a verifier.

@@ -76,4 +76,15 @@ def test_verify_exit_code_tracks_acceptance(
     assert main([*common, "--json"]) == 1
     payload = json.loads(capsys.readouterr().out)
     assert payload["reason"] == "REJECTED" and payload["seed"] == 0
-    assert set(payload) == {"accepted", "reason", "used", "seed", "image_digest", "host", "detail"}
+    assert set(payload) == {
+        "accepted",
+        "reason",
+        "used",
+        "seed",
+        "image_digest",
+        "host",
+        "detail",
+        "value",
+        "direction",
+    }
+    assert payload["value"] is None and payload["direction"] is None

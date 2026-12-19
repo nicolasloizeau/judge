@@ -13,6 +13,7 @@ def run(
     budget: Budget,
     *,
     backend: Backend | None = None,
+    seed: int | None = None,
 ) -> Verdict
 ```
 
@@ -20,6 +21,11 @@ Both language packages export a `run` of this shape. Runs `verifier_src` against
 `solution` under `budget`. For Python, `ACCEPTED` iff `verify(solution, rng)`
 returns exactly `True` within budget; for Lean, iff the kernel accepts
 `answer : Spec` under the axiom allowlist, with `budget` applied to each stage.
+[Numeric verifiers](verifiers/numeric.md) (`minimize` / `maximize`,
+`Spec : T → Prop`) are `ACCEPTED` with a `value` instead.
+
+`seed` fixes the RNG seed for Python (an int in `[0, 2**64)`) instead of drawing
+a fresh one; Lean accepts it and ignores it.
 
 **Never raises for hostile input** — every failure mode comes back as a
 non-accepting `Verdict`. It *does* raise for operator errors: `BudgetError` for an
@@ -106,7 +112,7 @@ base axiom allowlist), `fsize_limit`, `max_scratch_bytes`, `max_heartbeats`,
 ## Types
 
 ```python
-from judge.core import Budget, BudgetError, Reason, Verdict
+from judge.core import Budget, BudgetError, Direction, Reason, Value, Verdict
 ```
 
 ```python
@@ -130,6 +136,8 @@ class Verdict:
     image_digest: str
     host: dict[str, Any]
     detail: str
+    value: Value | None               # int | float | Fraction; ACCEPTED numeric only
+    direction: Direction | None       # Direction.MIN / Direction.MAX, or None
 ```
 
 Build verdicts with `Verdict.make(reason, ...)`, which derives `accepted` from
@@ -147,8 +155,13 @@ class Backend(Protocol):
     provides_isolation: bool     # False for development backends
 
     def run(self, verifier_src: str, solution: str,
-            budget: Budget) -> Verdict: ...
+            budget: Budget, *, seed: int | None = None) -> Verdict: ...
 ```
+
+`GvisorBackend` and `LocalInsecureBackend` also take a `contract` reader
+(`ContractReader`: source text → `Direction | None`) that picks the harness's
+entry point before anything runs; the `judge.python` factories pass
+`read_direction`. Without one, every verifier is boolean.
 
 Two primitives underneath the shipped backends are reusable by a new language:
 
@@ -176,6 +189,8 @@ Everything is re-exported from the package root.
 | `run_selftest()`, `Fixture`, `DEFAULT_BUDGET` | The adversarial suite |
 | `Request`, `Result`, `extract_result()`, `extract_frame()` | The backend↔sandbox wire protocol |
 | `RawOutcome`, `run_process()`, `ProcessLimits` | The single-process primitives |
+| `Direction`, `Value`, `check_value()`, `encode_value()`, `decode_value()` | Numeric results and their strict JSON codec |
+| `ContractReader`, `ContractError`, `resolve_seed()` | Entry-point selection and caller-supplied seeds |
 
 ## Also in `judge.python`
 
@@ -184,6 +199,7 @@ Everything is re-exported from the package root.
 | `build_image()`, `image_digest()`, `image_exists()` | Manage the sandbox image |
 | `ALL_FIXTURES` | The adversarial fixture set |
 | `harness.run_verifier()` | Pure classification of one verifier — no I/O, handy in tests |
+| `read_direction()`, `ENTRY_POINTS` | Which entry point a verifier defines, read from its source |
 | `DEFAULT_IMAGE_TAG` | `"judge-python:0.1.0"` |
 
 ## Also in `judge.lean`

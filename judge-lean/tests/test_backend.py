@@ -10,13 +10,14 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from judge.core.protocol import SENTINEL, RawOutcome, frame_line, truncate_detail
-from judge.core.types import Budget, Reason
+from judge.core.types import Budget, Direction, Reason
 from judge.lean.backend import (
     BUILD_VERIFIER,
     CHECK_SOLUTION,
@@ -30,6 +31,7 @@ from judge.lean.backend import (
     absorb_usage,
     extract_checker_report,
     harness_args,
+    parse_value,
 )
 
 BUDGET = Budget(wall_s=30.0, cpu_s=30.0, mem_bytes=1024 * 1024 * 1024, max_solution_bytes=4096)
@@ -412,3 +414,96 @@ def test_stage_writability_is_exactly_one_directory_per_producing_stage() -> Non
     assert CHECK_VERIFIER.writable is None
     assert ELABORATE_SOLUTION.writable == "solution" and ELABORATE_SOLUTION.with_solution
     assert CHECK_SOLUTION.writable is None and CHECK_SOLUTION.with_solution
+
+
+# -- numeric Spec ----------------------------------------------------------------
+
+NUM_VERIFIER = {"ok": True, "why": "", "axioms": [], "direction": "min"}
+
+
+def _numeric(
+    solution_report: dict[str, Any], verifier_report: dict[str, Any] | None = None
+) -> FakeBackend:
+    return _backend(
+        **{
+            CHECK_VERIFIER.name: Scripted(report=verifier_report or NUM_VERIFIER),
+            CHECK_SOLUTION.name: Scripted(report=solution_report),
+        }
+    )
+
+
+def test_numeric_acceptance_carries_the_exact_value_and_direction() -> None:
+    verdict = _numeric({**NUM_VERIFIER, "value": "-7/3"}).run(VERIFIER, SOLUTION, BUDGET)
+    assert verdict.accepted
+    assert verdict.value == Fraction(-7, 3) and type(verdict.value) is Fraction
+    assert verdict.direction is Direction.MIN
+
+
+def test_an_integer_literal_is_an_int_and_max_is_max() -> None:
+    report = {**NUM_VERIFIER, "direction": "max"}
+    verdict = _numeric({**report, "value": "-5"}, report).run(VERIFIER, SOLUTION, BUDGET)
+    assert verdict.value == -5 and type(verdict.value) is int
+    assert verdict.direction is Direction.MAX
+
+
+def test_a_numeric_rejection_keeps_the_direction_but_no_value() -> None:
+    verdict = _numeric({**NUM_VERIFIER, "ok": False, "why": "nope", "value": "1/2"}).run(
+        VERIFIER, SOLUTION, BUDGET
+    )
+    assert verdict.reason is Reason.REJECTED
+    assert verdict.value is None and verdict.direction is Direction.MIN
+
+
+def test_a_failed_direction_lemma_is_build_failed_before_the_solution_stage() -> None:
+    backend = _backend(
+        **{CHECK_VERIFIER.name: Scripted(report={**NUM_VERIFIER, "ok": False, "why": "mono"})}
+    )
+    verdict = backend.run(VERIFIER, SOLUTION, BUDGET)
+    assert verdict.reason is Reason.BUILD_FAILED
+    assert ELABORATE_SOLUTION not in backend.seen
+
+
+def test_stages_disagreeing_about_the_kind_of_spec_is_a_crash() -> None:
+    verdict = _numeric(OK).run(VERIFIER, SOLUTION, BUDGET)
+    assert verdict.reason is Reason.CRASH and verdict.value is None
+    flipped = {**NUM_VERIFIER, "direction": "max", "value": "1/2"}
+    assert _numeric(flipped).run(VERIFIER, SOLUTION, BUDGET).reason is Reason.CRASH
+
+
+def test_a_negative_report_without_a_kind_is_still_rejected() -> None:
+    """A solution that never loads (failed replay) gets a report with no direction."""
+    verdict = _numeric({"ok": False, "why": "replay failed", "axioms": []}).run(
+        VERIFIER, SOLUTION, BUDGET
+    )
+    assert verdict.reason is Reason.REJECTED and verdict.direction is Direction.MIN
+
+
+def test_a_value_for_a_boolean_spec_is_a_crash() -> None:
+    backend = _backend(**{CHECK_SOLUTION.name: Scripted(report={**OK, "value": "3"})})
+    assert backend.run(VERIFIER, SOLUTION, BUDGET).reason is Reason.CRASH
+
+
+@pytest.mark.parametrize("literal", ["9" * 6000, "1.5", "1/0", ""])
+def test_a_value_the_codec_refuses_is_rejected(literal: str) -> None:
+    verdict = _numeric({**NUM_VERIFIER, "value": literal}).run(VERIFIER, SOLUTION, BUDGET)
+    assert verdict.reason is Reason.REJECTED and verdict.value is None
+
+
+def test_a_bogus_direction_makes_the_report_unreadable() -> None:
+    bogus = {"ok": True, "direction": "sideways"}
+    assert extract_checker_report(frame_line("n", bogus), "n") is None
+
+
+@pytest.mark.parametrize(
+    ("literal", "expected"),
+    [("0", 0), ("-12", -12), ("6/4", Fraction(3, 2)), ("5/1", Fraction(5))],
+)
+def test_parse_value(literal: str, expected: object) -> None:
+    value = parse_value(literal)
+    assert value == expected and type(value) is type(expected)
+
+
+@pytest.mark.parametrize("literal", ["1/0", "1.5", "x", str(2**9000)])
+def test_parse_value_refuses_what_is_not_a_value(literal: str) -> None:
+    with pytest.raises(ValueError):
+        parse_value(literal)

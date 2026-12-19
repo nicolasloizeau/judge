@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from judge.core.backends.gvisor import GvisorBackend
+from judge.python import gvisor_backend as python_gvisor_backend
 from judge.python.image import DEFAULT_IMAGE_TAG, image_exists
 
 
@@ -20,4 +21,6 @@ def gvisor_backend() -> GvisorBackend:
     reason = _gvisor_skip_reason()
     if reason:
         pytest.skip(reason)
-    return GvisorBackend(DEFAULT_IMAGE_TAG)
+    # The package's factory, not a bare GvisorBackend: it carries the contract
+    # reader that routes minimize/maximize verifiers.
+    return python_gvisor_backend(DEFAULT_IMAGE_TAG)

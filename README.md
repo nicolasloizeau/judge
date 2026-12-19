@@ -17,6 +17,8 @@ verdict.accepted      # bool
 verdict.reason        # Reason.ACCEPTED | REJECTED | TIMEOUT | OOM | CRASH | ...
 verdict.seed          # the CSPRNG-drawn seed this run used (0 for Lean)
 verdict.image_digest  # exactly which image ran it
+verdict.value         # the score, for a numeric verifier (None otherwise)
+verdict.direction     # Direction.MIN / Direction.MAX, for a numeric verifier
 ```
 
 Two languages. For **Python** the verifier is a module (as a string) that must
@@ -30,6 +32,17 @@ For **Lean** the verifier is a *type* and the checker is the Lean kernel: the
 verifier is a module defining `Spec : Prop` (a theorem) or `Spec : Type` (a
 witness to construct), the solution a module defining `answer`, and
 `from judge.lean import run` accepts iff the kernel accepts `answer : Spec`.
+
+Both languages also have **numeric** verifiers, for optimisation problems: instead
+of yes/no they report a number `y` for a feasible solution, plus a direction. In
+Python the module defines `minimize(solution, rng)` or `maximize(solution, rng)`
+returning an `int` or `float`; which one is read from the source text before
+anything runs. In Lean `Spec : T → Prop` with `T` one of `Nat`, `Int`, `Rat`, the
+verifier proves `Spec.mono` (minimise) or `Spec.anti` (maximise) at a statement the
+checker builds itself, and the solution declares `value : T` and proves
+`answer : Spec value`; the kernel reduces `value` to the literal the verdict
+reports. judge never compares `y` with a threshold — the caller does. See
+[Numeric results](https://nicolasloizeau.github.io/judge/verifiers/numeric/).
 
 Both inputs are hostile. Nothing here trusts either of them.
 
@@ -59,7 +72,9 @@ see [Lean](#lean-the-verifier-is-a-type-the-checker-is-the-kernel).
 
 **Every verdict is reproducible.** Replay a Python verdict from
 `(verifier_src, solution, budget, image_digest, seed)`. The seed is drawn per
-verification from the platform's CSPRNG, handed to the sandbox, used to build
+verification from the platform's CSPRNG (or fixed by the caller with
+`run(..., seed=...)`, e.g. one secret seed per problem so a score cannot be
+re-rolled by resubmitting), handed to the sandbox, used to build
 `numpy.random.default_rng(seed)`, and recorded in the `Verdict`. Two runs of the
 same tuple see the same random draws. A Lean verdict has no randomness and
 replays from `(verifier_src, solution, budget, image_digest)`; `seed` is
@@ -77,18 +92,18 @@ from the solution.
 
 | `Reason`             | What happened                                                      |
 | -------------------- | ------------------------------------------------------------------ |
-| `ACCEPTED`           | Python: `verify` returned exactly `True`. Lean: the kernel accepted `answer : Spec` under the axiom allowlist. Within budget |
-| `REJECTED`           | Python: `verify` returned something that is not `True`. Lean: the solution did not elaborate, or the kernel or the allowlist refused it |
+| `ACCEPTED`           | Python: `verify` returned exactly `True`, or `minimize`/`maximize` returned a finite number. Lean: the kernel accepted `answer : Spec` (or `answer : Spec value`) under the axiom allowlist. Within budget |
+| `REJECTED`           | Python: `verify` returned something that is not `True`, or `minimize`/`maximize` returned `None` or raised. Lean: the solution did not elaborate, or the kernel or the allowlist refused it |
 | `TIMEOUT`            | wall clock or CPU budget exhausted (in any stage)                  |
 | `OOM`                | memory budget exhausted (in any stage)                             |
 | `CRASH`              | the sandbox died, or produced no verdict at all                    |
-| `VERIFIER_FAULT`     | Python: the verifier module raised, would not compile, or defines no `verify` |
-| `BUILD_FAILED`       | Lean: the verifier did not elaborate, defines no usable `Spec`, or uses a disallowed axiom |
+| `VERIFIER_FAULT`     | Python: the verifier module raised, would not compile, defines no entry point or several, or scored with a non-number (`bool`, NaN, ±inf, ...) |
+| `BUILD_FAILED`       | Lean: the verifier did not elaborate, defines no usable `Spec`, uses a disallowed axiom, or (numeric) lacks a valid `Spec.mono`/`Spec.anti` |
 | `SOLUTION_TOO_LARGE` | the solution exceeded `max_solution_bytes`                         |
 | `INTERNAL_ERROR`     | judge itself failed (e.g. the sandbox would not launch)            |
 
 `accepted` is always derived from `reason`, never read from anything the sandbox
-printed.
+printed. `value` is only ever set on an `ACCEPTED` verdict of a numeric verifier.
 
 ## Layout
 
@@ -124,7 +139,7 @@ judge-lean build-image            # needs Docker; downloads Mathlib's oleans, ta
 ```bash
 judge build-image [--tag judge-python:0.1.0] [--no-cache]
 judge verify --verifier f.py --solution s.txt [--wall-s 10] [--cpu-s 10] \
-             [--mem-mib 512] [--max-solution-bytes 65536] [--json]
+             [--mem-mib 512] [--max-solution-bytes 65536] [--seed N] [--json]
 judge selftest [--backend gvisor|local] [--policy]
 
 judge-lean build-image [--tag judge-lean:0.1.0] [--no-cache]

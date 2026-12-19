@@ -73,13 +73,20 @@ def run(
     budget: Budget,
     *,
     backend: Backend | None = None,
+    seed: int | None = None,
 ) -> Verdict:
     """Run ``verifier_src`` against ``solution`` under ``budget`` (per stage).
 
     ``ACCEPTED`` iff the kernel accepts ``answer : Spec`` within the allowlist.
+    For a numeric verifier (``Spec : T → Prop`` with ``Spec.mono`` or
+    ``Spec.anti``), ``ACCEPTED`` iff the kernel accepts ``answer : Spec value``;
+    ``verdict.value`` is the literal ``value`` reduces to and
+    ``verdict.direction`` says which way is better.
+
+    ``seed`` is accepted for parity with ``judge.python.run`` and ignored.
     Never raises for hostile input.
     """
-    return (backend or default_backend()).run(verifier_src, solution, budget)
+    return (backend or default_backend()).run(verifier_src, solution, budget, seed=seed)
 
 
 __all__ = [
