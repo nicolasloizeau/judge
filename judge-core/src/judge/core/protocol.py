@@ -33,12 +33,22 @@ import secrets
 from dataclasses import dataclass
 from typing import Any
 
-from judge.core.types import Budget, Reason, Verdict
+from judge.core.types import (
+    Budget,
+    ContractReader,
+    Direction,
+    Reason,
+    Value,
+    Verdict,
+    decode_value,
+    encode_value,
+)
 
 SENTINEL = "@@JUDGE-VERDICT@@"
 """Distinctive prefix of the framed result line."""
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
+"""2 added ``direction`` to the request and ``value`` to the result."""
 
 MAX_DETAIL_CHARS = 2000
 """Diagnostics come from untrusted code; keep them short."""
@@ -55,6 +65,28 @@ def new_nonce() -> str:
 def new_seed() -> int:
     """CSPRNG-drawn RNG seed, recorded in the verdict for reproducibility."""
     return secrets.randbits(64)
+
+
+def resolve_seed(seed: int | None) -> int:
+    """The caller's seed if it gave one, else a fresh :func:`new_seed`.
+
+    A caller fixes the seed to make every submission to a problem see the same
+    random draws (so a numeric score cannot be re-rolled by resubmitting).
+    It must be an unsigned 64-bit integer, like the seeds judge draws itself.
+    """
+    if seed is None:
+        return new_seed()
+    if type(seed) is not int or not 0 <= seed < 2**64:
+        raise ValueError(f"seed must be an int in [0, 2**64), got {seed!r}")
+    return seed
+
+
+def read_contract(contract: ContractReader | None, verifier_src: str) -> Direction | None:
+    """Apply a backend's contract reader; no reader means a boolean verifier.
+
+    Raises :class:`~judge.core.types.ContractError` as the reader does.
+    """
+    return None if contract is None else contract(verifier_src)
 
 
 def truncate_detail(text: str, limit: int = MAX_DETAIL_CHARS) -> str:
@@ -74,6 +106,10 @@ class Request:
     solution: str
     budget: Budget
     pids_limit: int = 64
+    direction: Direction | None = None
+    """``None``: call the boolean entry point. Otherwise the numeric entry point
+    for that direction. Decided on the host, from the source text, before the
+    sandbox starts."""
     version: int = PROTOCOL_VERSION
 
     def encode(self) -> str:
@@ -85,6 +121,7 @@ class Request:
             "solution": self.solution,
             "budget": self.budget.as_dict(),
             "pids_limit": self.pids_limit,
+            "direction": None if self.direction is None else self.direction.value,
         }
         return json.dumps(payload)
 
@@ -94,6 +131,7 @@ class Request:
         version = int(data.get("version", PROTOCOL_VERSION))
         if version != PROTOCOL_VERSION:
             raise ValueError(f"unsupported protocol version {version}")
+        direction = data.get("direction")
         return cls(
             nonce=str(data["nonce"]),
             seed=int(data["seed"]),
@@ -101,13 +139,15 @@ class Request:
             solution=str(data["solution"]),
             budget=Budget.from_dict(data["budget"]),
             pids_limit=int(data.get("pids_limit", 64)),
+            direction=None if direction is None else Direction(str(direction)),
             version=version,
         )
 
 
 @dataclass(frozen=True, slots=True)
 class Result:
-    """What the harness reports back: a reason plus measured usage."""
+    """What the harness reports back: a reason, measured usage, and the value
+    a numeric verifier returned (``None`` otherwise)."""
 
     reason: Reason
     wall_s: float
@@ -115,6 +155,7 @@ class Result:
     mem_bytes: int
     solution_bytes: int
     detail: str = ""
+    value: Value | None = None
 
     def encode_line(self, nonce: str) -> str:
         payload = {
@@ -124,11 +165,15 @@ class Result:
             "mem_bytes": self.mem_bytes,
             "solution_bytes": self.solution_bytes,
             "detail": truncate_detail(self.detail),
+            "value": None if self.value is None else encode_value(self.value),
         }
         return f"{SENTINEL}{nonce} {json.dumps(payload)}"
 
     @classmethod
     def from_payload(cls, data: dict[str, Any]) -> Result:
+        """Parse a framed payload; raises ``ValueError``/``KeyError`` if malformed
+        (including a value that is not a well-formed :data:`Value`)."""
+        raw_value = data.get("value")
         return cls(
             reason=Reason(str(data["reason"])),
             wall_s=float(data.get("wall_s", 0.0)),
@@ -136,6 +181,7 @@ class Result:
             mem_bytes=int(data.get("mem_bytes", 0)),
             solution_bytes=int(data.get("solution_bytes", 0)),
             detail=truncate_detail(str(data.get("detail", ""))),
+            value=None if raw_value is None else decode_value(raw_value),
         )
 
 
@@ -274,11 +320,16 @@ def verdict_from_outcome(
     oom_killed: bool = False,
     launch_failed: bool = False,
     detail: str = "",
+    direction: Direction | None = None,
 ) -> Verdict:
     """Fold a finished sandbox process into a :class:`Verdict`.
 
     Shared by every backend so that "what does exit code 137 mean" is answered
     in exactly one place. A missing or unframed result line is never accepting.
+
+    ``direction`` is what the *host* decided the verifier is; the harness'
+    result has to agree with it. An accepted result that carries a value for a
+    boolean verifier, or none for a numeric one, is not believed.
     """
     raw = RawOutcome(
         stdout=stdout,
@@ -298,7 +349,7 @@ def verdict_from_outcome(
         max_solution_bytes=result.solution_bytes if result else solution_bytes,
     )
 
-    def make(reason: Reason, why: str) -> Verdict:
+    def make(reason: Reason, why: str, value: Value | None = None) -> Verdict:
         return Verdict.make(
             reason,
             used=used,
@@ -306,6 +357,8 @@ def verdict_from_outcome(
             image_digest=image_digest,
             host=host,
             detail=truncate_detail(why),
+            value=value,
+            direction=direction,
         )
 
     limited = raw.limit_reason()
@@ -313,7 +366,12 @@ def verdict_from_outcome(
         return make(*limited)
 
     if result is not None:
-        return make(result.reason, result.detail)
+        if result.reason is Reason.ACCEPTED:
+            if direction is None and result.value is not None:
+                return make(Reason.CRASH, "harness reported a value for a boolean verifier")
+            if direction is not None and result.value is None:
+                return make(Reason.CRASH, "harness accepted a numeric verifier without a value")
+        return make(result.reason, result.detail, result.value)
 
     if exit_code is None:
         return make(Reason.CRASH, detail or "sandbox produced no verdict")

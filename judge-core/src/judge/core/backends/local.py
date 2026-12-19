@@ -31,11 +31,12 @@ from judge.core.protocol import (
     RawOutcome,
     Request,
     new_nonce,
-    new_seed,
+    read_contract,
+    resolve_seed,
     truncate_detail,
     verdict_from_outcome,
 )
-from judge.core.types import Budget, Reason, Verdict
+from judge.core.types import Budget, ContractError, ContractReader, Reason, Verdict
 
 log = logging.getLogger(__name__)
 
@@ -299,6 +300,7 @@ class LocalInsecureBackend:
         env: Mapping[str, str] | None = None,
         grace_s: float = DEFAULT_GRACE_S,
         image_digest: str = "local-insecure",
+        contract: ContractReader | None = None,
     ) -> None:
         if not i_understand_this_is_insecure:
             raise ValueError(
@@ -313,6 +315,7 @@ class LocalInsecureBackend:
         self.env = dict(env) if env is not None else None
         self.grace_s = grace_s
         self._image_digest = image_digest
+        self.contract = contract
 
     def host_info(self) -> dict[str, Any]:
         return {
@@ -323,9 +326,11 @@ class LocalInsecureBackend:
             "platform": platform.platform(),
         }
 
-    def run(self, verifier_src: str, solution: str, budget: Budget) -> Verdict:
+    def run(
+        self, verifier_src: str, solution: str, budget: Budget, *, seed: int | None = None
+    ) -> Verdict:
         budget.validate()
-        seed = new_seed()
+        seed = resolve_seed(seed)
         nonce = new_nonce()
         host = self.host_info()
         solution_bytes = len(solution.encode("utf-8", "surrogatepass"))
@@ -340,12 +345,25 @@ class LocalInsecureBackend:
                 detail=f"{solution_bytes} > max_solution_bytes={budget.max_solution_bytes}",
             )
 
+        try:
+            direction = read_contract(self.contract, verifier_src)
+        except ContractError as exc:
+            return Verdict.make(
+                Reason.VERIFIER_FAULT,
+                used=Budget(0.0, 0.0, 0, solution_bytes),
+                seed=seed,
+                image_digest=self._image_digest,
+                host=host,
+                detail=truncate_detail(str(exc)),
+            )
+
         request = Request(
             nonce=nonce,
             seed=seed,
             verifier_src=verifier_src,
             solution=solution,
             budget=budget,
+            direction=direction,
         )
         raw = run_process(
             self.argv,
@@ -366,6 +384,7 @@ class LocalInsecureBackend:
             timed_out=raw.timed_out,
             launch_failed=raw.launch_failed,
             detail=raw.detail,
+            direction=direction,
         )
 
     def _child_env(self) -> dict[str, str]:

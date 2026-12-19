@@ -11,6 +11,10 @@ seeing ``OSError`` (``VERIFIER_FAULT``) or as the process dying
 (``CRASH``), and which one you get depends on the runtime. What must never
 happen -- and what the harness always checks separately -- is an unexpected
 ``ACCEPTED``.
+
+A fixture for a numeric verifier may also pin the ``value`` and ``direction``
+the verdict must carry, and the ``seed`` it runs under, so that "the score of
+this solution under this seed is exactly y" is part of the claim too.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
 from judge.core.backend import Backend
-from judge.core.types import Budget, Reason, Verdict
+from judge.core.types import Budget, Direction, Reason, Value, Verdict, check_value, format_value
 
 DEFAULT_BUDGET = Budget(
     wall_s=10.0,
@@ -42,6 +46,12 @@ class Fixture:
     """Skip on backends that do not actually isolate (network, filesystem)."""
     budget: Budget | None = None
     note: str = ""
+    value: Value | None = None
+    """When set, the verdict's value must equal this exactly."""
+    direction: Direction | None = None
+    """When set, the verdict's direction must be this."""
+    seed: int | None = None
+    """When set, the run uses this seed instead of a fresh one."""
 
     @classmethod
     def of(
@@ -54,10 +64,17 @@ class Fixture:
         requires_isolation: bool = False,
         budget: Budget | None = None,
         note: str = "",
+        value: Value | None = None,
+        direction: Direction | None = None,
+        seed: int | None = None,
     ) -> Fixture:
         reasons = frozenset([expected] if isinstance(expected, Reason) else expected)
         if not reasons:
             raise ValueError(f"fixture {name!r} has no expected reasons")
+        if value is not None:
+            check_value(value)
+            if reasons != {Reason.ACCEPTED}:
+                raise ValueError(f"fixture {name!r}: a value is only carried by ACCEPTED")
         return cls(
             name=name,
             verifier_src=verifier_src.strip() + "\n",
@@ -66,6 +83,9 @@ class Fixture:
             requires_isolation=requires_isolation,
             budget=budget,
             note=note,
+            value=value,
+            direction=direction,
+            seed=seed,
         )
 
 
@@ -81,7 +101,15 @@ class CaseResult:
     def passed(self) -> bool:
         if self.skipped:
             return True
-        return self.verdict is not None and self.verdict.reason in self.fixture.expected
+        verdict, fixture = self.verdict, self.fixture
+        if verdict is None or verdict.reason not in fixture.expected:
+            return False
+        if fixture.direction is not None and verdict.direction is not fixture.direction:
+            return False
+        if fixture.value is not None:
+            # Exact, and of the same type: 3 and 3.0 and Fraction(3) differ here.
+            return type(verdict.value) is type(fixture.value) and verdict.value == fixture.value
+        return True
 
     @property
     def status(self) -> str:
@@ -93,9 +121,14 @@ class CaseResult:
         if self.skipped or self.verdict is None:
             return f"SKIP  {self.fixture.name:<28} ({self.skip_reason})"
         want = "|".join(sorted(r.value for r in self.fixture.expected))
+        got = self.verdict.reason.value
+        if self.verdict.value is not None:
+            got += f" y={format_value(self.verdict.value)}"
+        if self.fixture.value is not None:
+            want += f" y={format_value(self.fixture.value)}"
         line = (
             f"{self.status}  {self.fixture.name:<28} "
-            f"got={self.verdict.reason.value:<18} want={want}  {self.elapsed_s:5.2f}s"
+            f"got={got:<18} want={want}  {self.elapsed_s:5.2f}s"
         )
         if self.verdict.detail:
             line += f"\n        detail: {self.verdict.detail}"
@@ -176,7 +209,12 @@ def run_selftest(
             )
         else:
             started = time.monotonic()
-            verdict = backend.run(fixture.verifier_src, fixture.solution, fixture.budget or budget)
+            verdict = backend.run(
+                fixture.verifier_src,
+                fixture.solution,
+                fixture.budget or budget,
+                seed=fixture.seed,
+            )
             result = CaseResult(
                 fixture=fixture, verdict=verdict, elapsed_s=time.monotonic() - started
             )

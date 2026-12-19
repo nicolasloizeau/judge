@@ -332,7 +332,12 @@ class LeanBackendBase:
 
     # -- the contract ---------------------------------------------------------
 
-    def run(self, verifier_src: str, solution: str, budget: Budget) -> Verdict:
+    def run(
+        self, verifier_src: str, solution: str, budget: Budget, *, seed: int | None = None
+    ) -> Verdict:
+        """``seed`` is accepted for interface parity and ignored: a Lean
+        verification has no randomness, and its verdict records ``0``."""
+        del seed
         budget.validate()
         nonce = new_nonce()
         host = self.host_info()
