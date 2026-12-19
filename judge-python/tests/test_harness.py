@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from judge.core.types import Reason
-from judge.python.harness import run_verifier
+from judge.core.types import Direction, Reason
+from judge.python.harness import Outcome, run_verifier
 
 RNG = np.random.default_rng(0)
 
@@ -109,3 +109,70 @@ def test_verifier_gets_a_fresh_namespace_each_run() -> None:
     # The module namespace is new even though sys is shared process state; a
     # verifier can only observe that by poking at the interpreter on purpose.
     assert _reason(src) is Reason.REJECTED
+
+
+# -- numeric entry points --------------------------------------------------------
+
+
+def _numeric(src: str, direction: Direction = Direction.MIN, solution: str = "s") -> Outcome:
+    return run_verifier(src, solution, RNG, direction)
+
+
+@pytest.mark.parametrize(
+    ("expr", "value"),
+    [
+        ("3", 3),
+        ("-2.5", -2.5),
+        ("np.int64(7)", 7),
+        ("np.float32(0.5)", 0.5),
+        ("np.float64(1e-12)", 1e-12),
+        ("10 ** 300", 10**300),
+    ],
+)
+def test_a_number_is_accepted_as_plain_int_or_float(expr: str, value: int | float) -> None:
+    outcome = _numeric(f"import numpy as np\ndef minimize(s, rng): return {expr}")
+    assert outcome.reason is Reason.ACCEPTED
+    assert outcome.value == value and type(outcome.value) is type(value)
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        "True",
+        "np.bool_(False)",
+        "float('nan')",
+        "float('inf')",
+        "'1.0'",
+        "[1.0]",
+        "complex(1, 0)",
+        "np.array([1.0])",
+        "Fraction(1, 2)",
+        "Decimal('1.5')",
+        "10 ** 5000",
+    ],
+)
+def test_anything_else_is_a_verifier_fault(expr: str) -> None:
+    src = (
+        "import numpy as np\nfrom fractions import Fraction\nfrom decimal import Decimal\n"
+        f"def maximize(s, rng): return {expr}"
+    )
+    outcome = _numeric(src, Direction.MAX)
+    assert outcome.reason is Reason.VERIFIER_FAULT and outcome.value is None
+
+
+def test_none_and_exceptions_mean_infeasible() -> None:
+    assert _numeric("def minimize(s, rng): return None").reason is Reason.REJECTED
+    raised = _numeric("def minimize(s, rng): return float(s)", solution="nope")
+    assert raised.reason is Reason.REJECTED and "minimize() raised" in raised.detail
+
+
+def test_the_host_chosen_entry_point_is_the_one_called() -> None:
+    src = "def verify(s, rng): return True\ndef maximize(s, rng): return 9\n"
+    assert run_verifier(src, "s", RNG).reason is Reason.ACCEPTED
+    assert run_verifier(src, "s", RNG, Direction.MAX).value == 9
+    missing = run_verifier(src, "s", RNG, Direction.MIN)
+    assert missing.reason is Reason.VERIFIER_FAULT and "minimize()" in missing.detail
+
+
+def test_a_boolean_verifier_never_reports_a_value() -> None:
+    assert run_verifier("def verify(s, rng): return True", "s", RNG).value is None

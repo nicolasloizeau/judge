@@ -36,6 +36,9 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--verifier", required=True, type=Path, help="path to the verifier module")
     verify.add_argument("--solution", required=True, type=Path, help="path to the solution")
     verify.add_argument("--json", action="store_true", help="emit the Verdict as JSON")
+    verify.add_argument(
+        "--seed", type=int, default=None, help="fix the RNG seed instead of drawing a fresh one"
+    )
     _add_backend_args(verify)
     _add_budget_args(verify)
 
@@ -89,7 +92,9 @@ def _cmd_build_image(args: argparse.Namespace) -> int:
 def _cmd_verify(args: argparse.Namespace) -> int:
     verifier_src = args.verifier.read_text(encoding="utf-8")
     solution = args.solution.read_text(encoding="utf-8")
-    verdict = _backend_from_args(args).run(verifier_src, solution, _budget_from_args(args))
+    verdict = _backend_from_args(args).run(
+        verifier_src, solution, _budget_from_args(args), seed=args.seed
+    )
     print(verdict.to_json(indent=2) if args.json else verdict.pretty())
     return 0 if verdict.accepted else 1
 

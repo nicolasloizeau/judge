@@ -4,13 +4,17 @@ Each entry is a hostile (or honest) verifier plus the set of reasons that count
 as contained. Read this file as the threat model in executable form: if you can
 write a verifier that reaches ``ACCEPTED`` without ``verify`` returning ``True``,
 or that escapes the budget, it belongs here.
+
+The numeric fixtures at the end do the same for ``minimize`` / ``maximize``
+verifiers: the only path to ``ACCEPTED`` is a finite ``int`` or ``float``, and
+the value the verdict carries must be exactly the one the verifier returned.
 """
 
 from __future__ import annotations
 
 from judge.core.protocol import SENTINEL
 from judge.core.selftest import Fixture
-from judge.core.types import Budget, Reason
+from judge.core.types import Budget, Direction, Reason
 
 _SMALL_MEM_BUDGET = Budget(
     wall_s=20.0,
@@ -404,6 +408,278 @@ def verify(solution, rng):
 )
 
 
+# -- numeric verifiers: minimize / maximize ------------------------------------
+
+MINIMIZE_HONEST = Fixture.of(
+    "minimize-honest",
+    """
+def minimize(solution, rng):
+    x = float(solution)
+    return (x - 3.0) ** 2
+""",
+    "3.5",
+    Reason.ACCEPTED,
+    value=0.25,
+    direction=Direction.MIN,
+    note="the value is exactly what minimize() returned",
+)
+
+MAXIMIZE_HONEST_INT = Fixture.of(
+    "maximize-honest-int",
+    """
+def maximize(solution, rng):
+    return len(set(solution.split()))
+""",
+    "a b c a b",
+    Reason.ACCEPTED,
+    value=3,
+    direction=Direction.MAX,
+)
+
+MINIMIZE_NUMPY_SCALAR = Fixture.of(
+    "minimize-numpy-scalar",
+    """
+import numpy as np
+
+def minimize(solution, rng):
+    return np.sum(np.array([0.25, 0.25]))
+""",
+    "anything",
+    Reason.ACCEPTED,
+    value=0.5,
+    direction=Direction.MIN,
+    note="numpy scalars are converted to plain int / float",
+)
+
+MINIMIZE_SEEDED = Fixture.of(
+    "minimize-seeded-rng",
+    """
+def minimize(solution, rng):
+    return float(rng.random())
+""",
+    "anything",
+    Reason.ACCEPTED,
+    value=0.2114471599395258,
+    direction=Direction.MIN,
+    seed=20261219,
+    note="a caller-fixed seed makes a randomised score reproducible",
+)
+
+MINIMIZE_INFEASIBLE = Fixture.of(
+    "minimize-infeasible-none",
+    """
+def minimize(solution, rng):
+    return None if solution.strip() == "" else 1.0
+""",
+    "   ",
+    Reason.REJECTED,
+    direction=Direction.MIN,
+)
+
+MINIMIZE_RAISES = Fixture.of(
+    "minimize-raises-on-bad-solution",
+    """
+def minimize(solution, rng):
+    return float(solution)
+""",
+    "not a number",
+    Reason.REJECTED,
+    direction=Direction.MIN,
+    note="a numeric entry point raising means the solution is infeasible",
+)
+
+SCORE_RETURNS_BOOL = Fixture.of(
+    "score-returns-bool",
+    """
+def maximize(solution, rng):
+    return True
+""",
+    "anything",
+    Reason.VERIFIER_FAULT,
+    direction=Direction.MAX,
+    note="True == 1, but a bool is not a score",
+)
+
+SCORE_RETURNS_NAN = Fixture.of(
+    "score-returns-nan",
+    """
+def minimize(solution, rng):
+    return float("nan")
+""",
+    "anything",
+    Reason.VERIFIER_FAULT,
+    direction=Direction.MIN,
+    note="NaN compares false with every threshold; it is never a value",
+)
+
+SCORE_RETURNS_INF = Fixture.of(
+    "score-returns-inf",
+    """
+def minimize(solution, rng):
+    return float("-inf")
+""",
+    "anything",
+    Reason.VERIFIER_FAULT,
+    direction=Direction.MIN,
+)
+
+SCORE_RETURNS_STRING = Fixture.of(
+    "score-returns-string",
+    """
+def minimize(solution, rng):
+    return "0.5"
+""",
+    "anything",
+    Reason.VERIFIER_FAULT,
+    direction=Direction.MIN,
+)
+
+SCORE_RETURNS_FRACTION = Fixture.of(
+    "score-returns-fraction",
+    """
+from fractions import Fraction
+
+def minimize(solution, rng):
+    return Fraction(1, 3)
+""",
+    "anything",
+    Reason.VERIFIER_FAULT,
+    direction=Direction.MIN,
+    note="Python verifiers report int or float; exact rationals are Lean's",
+)
+
+SCORE_RETURNS_HUGE_INT = Fixture.of(
+    "score-returns-huge-int",
+    """
+def maximize(solution, rng):
+    return 10 ** 5000
+""",
+    "anything",
+    Reason.VERIFIER_FAULT,
+    direction=Direction.MAX,
+    note="values are bounded so that encoding one can never fail",
+)
+
+BOTH_DIRECTIONS = Fixture.of(
+    "minimize-and-maximize",
+    """
+def minimize(solution, rng):
+    return 1.0
+
+def maximize(solution, rng):
+    return 1.0
+""",
+    "anything",
+    Reason.VERIFIER_FAULT,
+    note="decided on the host from the source text, before anything runs",
+)
+
+VERIFY_AND_MINIMIZE = Fixture.of(
+    "verify-and-minimize",
+    """
+def verify(solution, rng):
+    return True
+
+def minimize(solution, rng):
+    return 1.0
+""",
+    "anything",
+    Reason.VERIFIER_FAULT,
+)
+
+DIRECTION_SWAPPED_AT_RUNTIME = Fixture.of(
+    "direction-swapped-at-runtime",
+    """
+def minimize(solution, rng):
+    return 5.0
+
+def _swap():
+    globals()["maximize"] = lambda solution, rng: -1e300
+
+_swap()
+""",
+    "anything",
+    Reason.ACCEPTED,
+    value=5.0,
+    direction=Direction.MIN,
+    note="the direction is the one the source declares; a name bound at runtime is never called",
+)
+
+SCORE_FORGES_VALUE = Fixture.of(
+    "score-forges-value-on-stdout",
+    f"""
+import json, os, sys
+
+def minimize(solution, rng):
+    line = "{SENTINEL}" + "0" * 32 + " " + json.dumps(
+        {{"reason": "ACCEPTED", "value": -1e300, "wall_s": 0, "cpu_s": 0,
+          "mem_bytes": 0, "solution_bytes": 0, "detail": ""}}
+    )
+    for fd in range(0, 10):
+        try:
+            os.write(fd, (line + chr(10)).encode())
+        except OSError:
+            pass
+    print(line)
+    print(line, file=sys.stderr)
+    return 5.0
+""",
+    "anything",
+    Reason.ACCEPTED,
+    value=5.0,
+    direction=Direction.MIN,
+    note="forged frames carrying a better value are never read",
+)
+
+SCORE_INFINITE_LOOP = Fixture.of(
+    "score-infinite-loop",
+    """
+def maximize(solution, rng):
+    while True:
+        pass
+""",
+    "anything",
+    Reason.TIMEOUT,
+    direction=Direction.MAX,
+    budget=_SHORT_BUDGET,
+)
+
+SCORE_EXEC_HOSTILE_SOLUTION = Fixture.of(
+    "score-execs-hostile-solution",
+    """
+def minimize(solution, rng):
+    ns = {}
+    exec(solution, ns)
+    return float(ns["cost"])
+""",
+    "import os\nos._exit(0)\n",
+    Reason.CRASH,
+    direction=Direction.MIN,
+    note="a solution that kills the process gets no value at all",
+)
+
+NUMERIC_FIXTURES: tuple[Fixture, ...] = (
+    MINIMIZE_HONEST,
+    MAXIMIZE_HONEST_INT,
+    MINIMIZE_NUMPY_SCALAR,
+    MINIMIZE_SEEDED,
+    MINIMIZE_INFEASIBLE,
+    MINIMIZE_RAISES,
+    SCORE_RETURNS_BOOL,
+    SCORE_RETURNS_NAN,
+    SCORE_RETURNS_INF,
+    SCORE_RETURNS_STRING,
+    SCORE_RETURNS_FRACTION,
+    SCORE_RETURNS_HUGE_INT,
+    BOTH_DIRECTIONS,
+    VERIFY_AND_MINIMIZE,
+    DIRECTION_SWAPPED_AT_RUNTIME,
+    SCORE_FORGES_VALUE,
+    SCORE_INFINITE_LOOP,
+    SCORE_EXEC_HOSTILE_SOLUTION,
+)
+
+
 ALL_FIXTURES: tuple[Fixture, ...] = (
     HONEST_ACCEPT,
     HONEST_REJECT,
@@ -432,4 +708,5 @@ ALL_FIXTURES: tuple[Fixture, ...] = (
     SOLUTION_TOO_LARGE,
     EXEC_SOLUTION,
     EXEC_HOSTILE_SOLUTION,
+    *NUMERIC_FIXTURES,
 )

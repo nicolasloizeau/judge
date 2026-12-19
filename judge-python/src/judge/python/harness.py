@@ -9,13 +9,16 @@ Life of a verification:
    the backend's outside-in kill;
 4. point fd 1 and fd 2 at ``/dev/null`` so the verifier physically cannot write
    to the real stdout;
-5. ``exec`` the verifier source in a fresh module namespace and call
-   ``verify(solution, rng)``;
+5. ``exec`` the verifier source in a fresh module namespace and call the
+   entry point the host chose (``verify``, ``minimize`` or ``maximize``; see
+   :mod:`judge.python.contract`) as ``f(solution, rng)``;
 6. restore the saved stdout, write exactly one framed result line, ``os._exit``.
 
 Everything the verifier can do -- raising, exiting, ballooning, spinning,
 printing forged verdicts, forking -- has to come out as a non-accepting reason.
-The only path to ``ACCEPTED`` is ``verify`` returning the ``True`` singleton.
+The only paths to ``ACCEPTED`` are ``verify`` returning the ``True`` singleton,
+and ``minimize`` / ``maximize`` returning a finite ``int`` or ``float`` (which
+becomes the verdict's value).
 """
 
 from __future__ import annotations
@@ -35,7 +38,8 @@ from typing import Any, NoReturn
 import numpy as np
 
 from judge.core.protocol import Request, Result, truncate_detail
-from judge.core.types import Reason
+from judge.core.types import Direction, Reason, Value, check_value
+from judge.python.contract import entry_point
 
 VERIFIER_MODULE_NAME = "judge_verifier"
 CPU_GRACE_S = 2
@@ -54,13 +58,23 @@ class _CpuTimeout(BaseException):
 class Outcome:
     reason: Reason
     detail: str = ""
+    value: Value | None = None
 
 
-def run_verifier(verifier_src: str, solution: str, rng: np.random.Generator) -> Outcome:
+def run_verifier(
+    verifier_src: str,
+    solution: str,
+    rng: np.random.Generator,
+    direction: Direction | None = None,
+) -> Outcome:
     """Execute one verifier and classify what happened.
+
+    ``direction`` says which entry point to call: ``None`` for ``verify``,
+    ``MIN`` for ``minimize``, ``MAX`` for ``maximize``.
 
     Pure: no I/O, no process state. Unit-testable without a sandbox.
     """
+    name = entry_point(direction)
     module = types.ModuleType(VERIFIER_MODULE_NAME)
     module.__dict__["__builtins__"] = builtins
     module.__dict__["__name__"] = VERIFIER_MODULE_NAME
@@ -79,23 +93,56 @@ def run_verifier(verifier_src: str, solution: str, rng: np.random.Generator) -> 
     except BaseException as exc:  # untrusted code: catch absolutely everything
         return Outcome(Reason.VERIFIER_FAULT, f"verifier module raised: {_exc_text(exc)}")
 
-    verify = module.__dict__.get("verify")
-    if not callable(verify):
-        return Outcome(Reason.VERIFIER_FAULT, "verifier module defines no callable verify()")
+    entry = module.__dict__.get(name)
+    if not callable(entry):
+        return Outcome(Reason.VERIFIER_FAULT, f"verifier module defines no callable {name}()")
 
     try:
-        result = verify(solution, rng)
+        result = entry(solution, rng)
     except MemoryError as exc:
-        return Outcome(Reason.OOM, f"verify() exhausted memory: {_exc_text(exc)}")
+        return Outcome(Reason.OOM, f"{name}() exhausted memory: {_exc_text(exc)}")
     except (_WallTimeout, _CpuTimeout) as exc:
         return Outcome(Reason.TIMEOUT, str(exc))
     except BaseException as exc:  # untrusted code: catch absolutely everything
-        return Outcome(Reason.VERIFIER_FAULT, f"verify() raised: {_exc_text(exc)}")
+        # verify() raising is the verifier's fault. A numeric entry point
+        # raising is how it says "this solution is infeasible", like None.
+        reason = Reason.VERIFIER_FAULT if direction is None else Reason.REJECTED
+        return Outcome(reason, f"{name}() raised: {_exc_text(exc)}")
 
-    # Exactly True. `1`, `numpy.True_`, a truthy object -- all non-acceptance.
-    if result is True:
-        return Outcome(Reason.ACCEPTED)
-    return Outcome(Reason.REJECTED, f"verify() returned {_short_repr(result)}, not True")
+    if direction is None:
+        # Exactly True. `1`, `numpy.True_`, a truthy object -- all non-acceptance.
+        if result is True:
+            return Outcome(Reason.ACCEPTED)
+        return Outcome(Reason.REJECTED, f"verify() returned {_short_repr(result)}, not True")
+
+    if result is None:
+        return Outcome(Reason.REJECTED, f"{name}() returned None: solution is infeasible")
+    try:
+        value = _as_value(result)
+    except ValueError as exc:
+        return Outcome(
+            Reason.VERIFIER_FAULT,
+            f"{name}() returned {_short_repr(result)}: {exc}",
+        )
+    return Outcome(Reason.ACCEPTED, value=value)
+
+
+def _as_value(result: object) -> Value:
+    """A numeric entry point's return value as a plain ``int`` or ``float``.
+
+    numpy integer and floating scalars are converted (``np.sum`` returns one);
+    ``bool`` / ``numpy.bool_``, ``Fraction``, NaN, the infinities, oversized
+    integers and everything else are refused with ``ValueError``.
+    """
+    if isinstance(result, (bool, np.bool_)):
+        raise ValueError("a bool is not a number here; return an int or a float")
+    if type(result) is int or type(result) is float:
+        return check_value(result)
+    if isinstance(result, np.integer):
+        return check_value(int(result))
+    if isinstance(result, np.floating):
+        return check_value(float(result))
+    raise ValueError(f"expected int or float, got {type(result).__name__}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -132,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         rng = np.random.default_rng(request.seed)
-        outcome = run_verifier(request.verifier_src, request.solution, rng)
+        outcome = run_verifier(request.verifier_src, request.solution, rng, request.direction)
     except (_WallTimeout, _CpuTimeout) as exc:
         outcome = Outcome(Reason.TIMEOUT, str(exc))
     except MemoryError:
@@ -276,6 +323,7 @@ def _emit_and_exit(
         mem_bytes=max(usage.ru_maxrss, children.ru_maxrss) * 1024,  # Linux: KiB
         solution_bytes=solution_bytes,
         detail=truncate_detail(outcome.detail),
+        value=outcome.value,
     )
     payload = (result.encode_line(request.nonce) + "\n").encode("utf-8", "replace")
     try:

@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import pytest
 
+from judge.core.backend import Backend
 from judge.core.backends.gvisor import GvisorBackend
 from judge.core.backends.local import LocalInsecureBackend
-from judge.core.selftest import DEFAULT_BUDGET, Fixture, run_selftest
+from judge.core.selftest import DEFAULT_BUDGET, CaseResult, Fixture, run_selftest
 from judge.core.types import Budget, Reason
 from judge.python import local_backend
 from judge.python.fixtures import ALL_FIXTURES
@@ -23,13 +24,23 @@ def local() -> LocalInsecureBackend:
     return local_backend()
 
 
+def _check(backend: Backend, fixture: Fixture) -> None:
+    """Reason, and for numeric fixtures the exact value and the direction."""
+    verdict = backend.run(
+        fixture.verifier_src, fixture.solution, fixture.budget or DEFAULT_BUDGET, seed=fixture.seed
+    )
+    case = CaseResult(fixture=fixture, verdict=verdict, elapsed_s=0.0)
+    assert case.passed, case.describe()
+    assert verdict.accepted == (verdict.reason is Reason.ACCEPTED)
+    if fixture.seed is not None:
+        assert verdict.seed == fixture.seed
+
+
 @pytest.mark.parametrize("fixture", ALL_FIXTURES, ids=lambda f: f.name)
 def test_fixture_against_local_backend(local: LocalInsecureBackend, fixture: Fixture) -> None:
     if fixture.requires_isolation:
         pytest.skip("fixture needs real isolation; local backend provides none")
-    verdict = local.run(fixture.verifier_src, fixture.solution, fixture.budget or DEFAULT_BUDGET)
-    assert verdict.reason in fixture.expected, f"detail: {verdict.detail}"
-    assert verdict.accepted == (verdict.reason is Reason.ACCEPTED)
+    _check(local, fixture)
 
 
 def test_local_suite_has_no_false_accepts(local: LocalInsecureBackend) -> None:
@@ -41,10 +52,7 @@ def test_local_suite_has_no_false_accepts(local: LocalInsecureBackend) -> None:
 @pytest.mark.slow
 @pytest.mark.parametrize("fixture", ALL_FIXTURES, ids=lambda f: f.name)
 def test_fixture_against_gvisor_backend(gvisor_backend: GvisorBackend, fixture: Fixture) -> None:
-    verdict = gvisor_backend.run(
-        fixture.verifier_src, fixture.solution, fixture.budget or DEFAULT_BUDGET
-    )
-    assert verdict.reason in fixture.expected, f"detail: {verdict.detail}"
+    _check(gvisor_backend, fixture)
 
 
 @pytest.mark.slow
@@ -95,3 +103,25 @@ def test_oversized_solution_is_rejected_without_starting_a_sandbox(
 def test_local_backend_refuses_to_be_constructed_by_accident() -> None:
     with pytest.raises(ValueError, match="i_understand_this_is_insecure"):
         LocalInsecureBackend(["true"])
+
+
+def test_a_fixed_seed_is_recorded_and_reproduces_the_score(local: LocalInsecureBackend) -> None:
+    src = "def minimize(s, rng): return float(rng.random())"
+    first = local.run(src, "x", DEFAULT_BUDGET, seed=7)
+    second = local.run(src, "x", DEFAULT_BUDGET, seed=7)
+    assert first.seed == second.seed == 7
+    assert first.value == second.value and first.value is not None
+
+
+def test_fresh_seeds_give_different_scores(local: LocalInsecureBackend) -> None:
+    src = "def maximize(s, rng): return float(rng.random())"
+    values = {local.run(src, "x", DEFAULT_BUDGET).value for _ in range(3)}
+    assert len(values) == 3
+
+
+def test_a_contract_error_never_starts_a_sandbox(local: LocalInsecureBackend) -> None:
+    src = "def minimize(s, rng): return 1\ndef maximize(s, rng): return 1\n"
+    verdict = local.run(src, "x", DEFAULT_BUDGET)
+    assert verdict.reason is Reason.VERIFIER_FAULT
+    assert "exactly one" in verdict.detail
+    assert verdict.used.wall_s == 0.0
