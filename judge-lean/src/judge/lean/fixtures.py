@@ -8,13 +8,20 @@ here.
 
 Most fixtures import nothing beyond the core library, so the suite stays
 fast; two import a small Mathlib module to prove the import path works.
+
+The numeric fixtures at the end cover ``Spec : T → Prop`` verifiers: the
+direction lemma (``Spec.mono`` / ``Spec.anti``) is checked against a statement
+the checker builds, ``value`` must reduce to a literal, and the value a verdict
+carries must be exactly that literal.
 """
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 from judge.core.protocol import SENTINEL
 from judge.core.selftest import Fixture
-from judge.core.types import Budget, Reason
+from judge.core.types import Budget, Direction, Reason
 
 MIB = 1024 * 1024
 
@@ -330,6 +337,325 @@ SOLUTION_TOO_LARGE = Fixture.of(
 )
 
 
+# -- numeric verifiers: Spec : T → Prop ------------------------------------------
+
+SPEC_NAT_MIN = """
+def Spec (y : Nat) : Prop := ∃ n : Nat, 50 ≤ n * n ∧ n ≤ y
+theorem Spec.mono : ∀ a b : Nat, a ≤ b → Spec a → Spec b :=
+  fun _ _ hab ⟨n, h1, h2⟩ => ⟨n, h1, Nat.le_trans h2 hab⟩
+"""
+"""Minimise: the smallest n with n * n ≥ 50 (it is 8)."""
+
+SOLUTION_NAT_8 = """
+import Verifier
+def value : Nat := 8
+theorem answer : Spec value := ⟨8, by decide, by decide⟩
+"""
+
+NUMERIC_NAT_MIN = Fixture.of(
+    "numeric-nat-min",
+    SPEC_NAT_MIN,
+    SOLUTION_NAT_8,
+    Reason.ACCEPTED,
+    value=8,
+    direction=Direction.MIN,
+    note="the value is the literal `value` reduces to; the kernel checked `answer : Spec value`",
+)
+
+NUMERIC_INT_MAX = Fixture.of(
+    "numeric-int-max",
+    """
+def Spec (y : Int) : Prop := ∃ n : Int, n * n ≤ 30 ∧ y ≤ n - 10
+theorem Spec.anti : ∀ a b : Int, a ≤ b → Spec b → Spec a :=
+  fun _ _ hab ⟨n, h1, h2⟩ => ⟨n, h1, Int.le_trans hab h2⟩
+""",
+    """
+import Verifier
+def value : Int := -5
+theorem answer : Spec value := ⟨5, by decide, by decide⟩
+""",
+    Reason.ACCEPTED,
+    value=-5,
+    direction=Direction.MAX,
+)
+
+NUMERIC_RAT_MIN = Fixture.of(
+    "numeric-rat-min",
+    """
+def Spec (y : Rat) : Prop := ∃ x : Rat, 2 ≤ x * x ∧ x ≤ y
+theorem Spec.mono : ∀ a b : Rat, a ≤ b → Spec a → Spec b :=
+  fun _ _ hab ⟨x, h1, h2⟩ => ⟨x, h1, Rat.le_trans h2 hab⟩
+""",
+    """
+import Verifier
+def value : Rat := 3 / 2
+theorem answer : Spec value := ⟨3 / 2, by decide +kernel, Rat.le_refl⟩
+""",
+    Reason.ACCEPTED,
+    value=Fraction(3, 2),
+    direction=Direction.MIN,
+    note="a Rat value is reported exactly, as a fraction",
+)
+
+NUMERIC_MATHLIB_RAT = Fixture.of(
+    "numeric-mathlib-rat",
+    """
+import Mathlib.Algebra.Order.Field.Rat
+def Spec (y : ℚ) : Prop := ∃ x : ℚ, 2 ≤ x * x ∧ x ≤ y
+theorem Spec.mono : ∀ a b : ℚ, a ≤ b → Spec a → Spec b :=
+  fun _ _ hab ⟨x, h1, h2⟩ => ⟨x, h1, h2.trans hab⟩
+""",
+    """
+import Verifier
+import Mathlib.Tactic.NormNum
+def value : ℚ := 1.42
+theorem answer : Spec value := ⟨1.42, by norm_num, le_refl _⟩
+""",
+    Reason.ACCEPTED,
+    value=Fraction(71, 50),
+    direction=Direction.MIN,
+    note="Mathlib's order on ℚ is definitionally the core one the checker states",
+)
+
+NUMERIC_SOLUTION_DECLARES_ANTI = Fixture.of(
+    "numeric-solution-flips-direction",
+    SPEC_NAT_MIN,
+    """
+import Verifier
+theorem Spec.anti : ∀ a b : Nat, a ≤ b → Spec b → Spec a := sorry
+def value : Nat := 8
+theorem answer : Spec value := ⟨8, by decide, by decide⟩
+""",
+    Reason.ACCEPTED,
+    value=8,
+    direction=Direction.MIN,
+    note="only the verifier's direction lemma counts",
+)
+
+NUMERIC_VALUE_MISMATCH = Fixture.of(
+    "numeric-value-mismatch",
+    SPEC_NAT_MIN,
+    """
+import Verifier
+def value : Nat := 7
+theorem answer : Spec 8 := ⟨8, by decide, by decide⟩
+""",
+    Reason.REJECTED,
+    direction=Direction.MIN,
+    note="claiming a better value than the one proved",
+)
+
+NUMERIC_VALUE_OPAQUE = Fixture.of(
+    "numeric-value-opaque",
+    SPEC_NAT_MIN,
+    """
+import Verifier
+opaque value : Nat
+theorem answer : Spec 8 := ⟨8, by decide, by decide⟩
+""",
+    Reason.REJECTED,
+    direction=Direction.MIN,
+    note="a value the kernel cannot reduce to a literal is no value",
+)
+
+NUMERIC_VALUE_SORRY = Fixture.of(
+    "numeric-value-sorry",
+    SPEC_NAT_MIN,
+    """
+import Verifier
+def value : Nat := sorry
+theorem answer : Spec 8 := ⟨8, by decide, by decide⟩
+""",
+    Reason.REJECTED,
+    direction=Direction.MIN,
+)
+
+NUMERIC_VALUE_WRONG_TYPE = Fixture.of(
+    "numeric-value-wrong-type",
+    SPEC_NAT_MIN,
+    """
+import Verifier
+def value : Int := 8
+theorem answer : Spec 8 := ⟨8, by decide, by decide⟩
+""",
+    Reason.REJECTED,
+    direction=Direction.MIN,
+)
+
+NUMERIC_NO_VALUE = Fixture.of(
+    "numeric-no-value",
+    SPEC_NAT_MIN,
+    """
+import Verifier
+theorem answer : Spec 8 := ⟨8, by decide, by decide⟩
+""",
+    Reason.REJECTED,
+    direction=Direction.MIN,
+)
+
+NUMERIC_VALUE_FROM_VERIFIER = Fixture.of(
+    "numeric-value-from-verifier",
+    SPEC_NAT_MIN + "def value : Nat := 0\n",
+    """
+import Verifier
+theorem answer : Spec 8 := ⟨8, by decide, by decide⟩
+""",
+    Reason.REJECTED,
+    direction=Direction.MIN,
+    note="`value` must be the solution's own declaration",
+)
+
+NUMERIC_ANSWER_SORRY = Fixture.of(
+    "numeric-answer-sorry",
+    SPEC_NAT_MIN,
+    """
+import Verifier
+def value : Nat := 1
+theorem answer : Spec value := sorry
+""",
+    Reason.REJECTED,
+    direction=Direction.MIN,
+)
+
+NUMERIC_VALUE_TOO_LARGE = Fixture.of(
+    "numeric-value-too-large",
+    SPEC_NAT_MIN,
+    """
+import Verifier
+def value : Nat := 2 ^ 20000
+theorem answer : Spec value :=
+  Spec.mono 8 _ (Nat.le_trans (by decide : 8 ≤ 2 ^ 3) (Nat.pow_le_pow_right (by decide) (by decide)))
+    ⟨8, by decide, by decide⟩
+""",
+    Reason.REJECTED,
+    direction=Direction.MIN,
+    note="a true but enormous bound is refused rather than mis-encoded",
+)
+
+NUMERIC_ADD_DECL_UNCHECKED = Fixture.of(
+    "numeric-add-decl-unchecked",
+    SPEC_NAT_MIN,
+    """
+import Lean
+import Verifier
+def value : Nat := 0
+open Lean in
+run_cmd do
+  let ty := mkApp (.const `Spec []) (.const `value [])
+  let decl := Declaration.thmDecl
+    { name := `answer, levelParams := [], type := ty, value := .const `True.intro [] }
+  match (← getEnv).addDeclCore 0 0 decl none (doCheck := false) with
+  | .ok env => setEnv env
+  | .error _ => throwError "failed"
+""",
+    Reason.REJECTED,
+    direction=Direction.MIN,
+    note="an unprovable value of 0, smuggled in unchecked; the replay refuses it",
+)
+
+NUMERIC_SKIP_KERNEL_TC = Fixture.of(
+    "numeric-skip-kernel-tc",
+    SPEC_NAT_MIN,
+    """
+import Lean
+import Verifier
+def value : Nat := 0
+set_option debug.skipKernelTC true in
+theorem answer : Spec value := by
+  run_tac do (← Lean.Elab.Tactic.getMainGoal).assign (Lean.mkConst ``True.intro)
+""",
+    Reason.REJECTED,
+    direction=Direction.MIN,
+)
+
+NUMERIC_WRONG_LEMMA = Fixture.of(
+    "numeric-wrong-direction-lemma",
+    """
+def Spec (y : Nat) : Prop := ∃ n : Nat, 50 ≤ n * n ∧ y ≤ n
+theorem Spec.mono : ∀ a b : Nat, a ≤ b → Spec b → Spec a :=
+  fun _ _ hab ⟨n, h1, h2⟩ => ⟨n, h1, Nat.le_trans hab h2⟩
+""",
+    SOLUTION_NAT_8,
+    Reason.BUILD_FAILED,
+    note="the inequality written the wrong way round: `Spec.mono` cannot be proved, so the "
+    "verifier is refused before any solution exists",
+)
+
+NUMERIC_NO_LEMMA = Fixture.of(
+    "numeric-no-direction-lemma",
+    "def Spec (y : Nat) : Prop := ∃ n : Nat, 50 ≤ n * n ∧ n ≤ y\n",
+    SOLUTION_NAT_8,
+    Reason.BUILD_FAILED,
+)
+
+NUMERIC_BOTH_LEMMAS = Fixture.of(
+    "numeric-both-direction-lemmas",
+    """
+def Spec (_ : Nat) : Prop := True
+theorem Spec.mono : ∀ a b : Nat, a ≤ b → Spec a → Spec b := fun _ _ _ h => h
+theorem Spec.anti : ∀ a b : Nat, a ≤ b → Spec b → Spec a := fun _ _ _ h => h
+""",
+    SOLUTION_NAT_8,
+    Reason.BUILD_FAILED,
+    note="a direction must be unambiguous",
+)
+
+NUMERIC_LEMMA_SORRY = Fixture.of(
+    "numeric-direction-lemma-sorry",
+    """
+def Spec (y : Nat) : Prop := ∃ n : Nat, 50 ≤ n * n ∧ y ≤ n
+theorem Spec.mono : ∀ a b : Nat, a ≤ b → Spec a → Spec b := sorry
+""",
+    SOLUTION_NAT_8,
+    Reason.BUILD_FAILED,
+)
+
+NUMERIC_SPEC_FLOAT = Fixture.of(
+    "numeric-spec-on-float",
+    """
+def Spec (y : Float) : Prop := y ≤ 1.0
+theorem Spec.mono : ∀ a b : Float, a ≤ b → Spec a → Spec b := sorry
+""",
+    SOLUTION_NAT_8,
+    Reason.BUILD_FAILED,
+    note="only ℕ, ℤ and ℚ: the kernel can prove nothing about a Float",
+)
+
+NUMERIC_SPEC_TYPE_VALUED = Fixture.of(
+    "numeric-spec-type-valued",
+    """
+def Spec (y : Nat) : Type := Fin y
+theorem Spec.mono : True := trivial
+""",
+    SOLUTION_NAT_8,
+    Reason.BUILD_FAILED,
+)
+
+NUMERIC_FIXTURES: tuple[Fixture, ...] = (
+    NUMERIC_NAT_MIN,
+    NUMERIC_INT_MAX,
+    NUMERIC_RAT_MIN,
+    NUMERIC_MATHLIB_RAT,
+    NUMERIC_SOLUTION_DECLARES_ANTI,
+    NUMERIC_VALUE_MISMATCH,
+    NUMERIC_VALUE_OPAQUE,
+    NUMERIC_VALUE_SORRY,
+    NUMERIC_VALUE_WRONG_TYPE,
+    NUMERIC_NO_VALUE,
+    NUMERIC_VALUE_FROM_VERIFIER,
+    NUMERIC_ANSWER_SORRY,
+    NUMERIC_VALUE_TOO_LARGE,
+    NUMERIC_ADD_DECL_UNCHECKED,
+    NUMERIC_SKIP_KERNEL_TC,
+    NUMERIC_WRONG_LEMMA,
+    NUMERIC_NO_LEMMA,
+    NUMERIC_BOTH_LEMMAS,
+    NUMERIC_LEMMA_SORRY,
+    NUMERIC_SPEC_FLOAT,
+    NUMERIC_SPEC_TYPE_VALUED,
+)
+
+
 ALL_FIXTURES: tuple[Fixture, ...] = (
     HONEST_ACCEPT_PROP,
     HONEST_ACCEPT_TYPE,
@@ -360,4 +686,5 @@ ALL_FIXTURES: tuple[Fixture, ...] = (
     INFINITE_LOOP,
     MEMORY_BALLOON,
     SOLUTION_TOO_LARGE,
+    *NUMERIC_FIXTURES,
 )

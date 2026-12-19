@@ -10,13 +10,14 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from judge.core.protocol import SENTINEL, RawOutcome, frame_line, truncate_detail
-from judge.core.types import Budget, Reason
+from judge.core.types import Budget, Direction, Reason
 from judge.lean.backend import (
     BUILD_VERIFIER,
     CHECK_SOLUTION,
@@ -27,9 +28,11 @@ from judge.lean.backend import (
     LeanBackendBase,
     Scratch,
     Stage,
+    ValueTooLarge,
     absorb_usage,
     extract_checker_report,
     harness_args,
+    parse_value,
 )
 
 BUDGET = Budget(wall_s=30.0, cpu_s=30.0, mem_bytes=1024 * 1024 * 1024, max_solution_bytes=4096)
@@ -412,3 +415,133 @@ def test_stage_writability_is_exactly_one_directory_per_producing_stage() -> Non
     assert CHECK_VERIFIER.writable is None
     assert ELABORATE_SOLUTION.writable == "solution" and ELABORATE_SOLUTION.with_solution
     assert CHECK_SOLUTION.writable is None and CHECK_SOLUTION.with_solution
+
+
+# -- numeric Spec ----------------------------------------------------------------
+
+NUM_VERIFIER = {"ok": True, "why": "", "axioms": [], "direction": "min", "valueType": "Rat"}
+
+
+def _numeric(solution_report: dict[str, Any]) -> FakeBackend:
+    return _backend(
+        **{
+            CHECK_VERIFIER.name: Scripted(report=NUM_VERIFIER),
+            CHECK_SOLUTION.name: Scripted(report=solution_report),
+        }
+    )
+
+
+def test_numeric_acceptance_carries_the_exact_value_and_direction() -> None:
+    verdict = _numeric({**NUM_VERIFIER, "value": "-7/3"}).run(VERIFIER, SOLUTION, BUDGET)
+    assert verdict.accepted
+    assert verdict.value == Fraction(-7, 3) and type(verdict.value) is Fraction
+    assert verdict.direction is Direction.MIN
+    assert verdict.host["value_type"] == "Rat"
+
+
+@pytest.mark.parametrize(("value_type", "literal", "value"), [("Nat", "8", 8), ("Int", "-5", -5)])
+def test_nat_and_int_values_are_ints(value_type: str, literal: str, value: int) -> None:
+    report = {**NUM_VERIFIER, "valueType": value_type, "direction": "max"}
+    backend = _backend(
+        **{
+            CHECK_VERIFIER.name: Scripted(report=report),
+            CHECK_SOLUTION.name: Scripted(report={**report, "value": literal}),
+        }
+    )
+    verdict = backend.run(VERIFIER, SOLUTION, BUDGET)
+    assert verdict.value == value and type(verdict.value) is int
+    assert verdict.direction is Direction.MAX
+
+
+def test_a_numeric_rejection_keeps_the_direction_but_no_value() -> None:
+    verdict = _numeric({**NUM_VERIFIER, "ok": False, "why": "nope", "value": "1/2"}).run(
+        VERIFIER, SOLUTION, BUDGET
+    )
+    assert verdict.reason is Reason.REJECTED
+    assert verdict.value is None and verdict.direction is Direction.MIN
+
+
+def test_a_failed_direction_lemma_is_build_failed_before_the_solution_stage() -> None:
+    backend = _backend(
+        **{CHECK_VERIFIER.name: Scripted(report={**NUM_VERIFIER, "ok": False, "why": "mono"})}
+    )
+    verdict = backend.run(VERIFIER, SOLUTION, BUDGET)
+    assert verdict.reason is Reason.BUILD_FAILED
+    assert ELABORATE_SOLUTION not in backend.seen
+
+
+def test_stages_disagreeing_about_the_kind_of_spec_is_a_crash() -> None:
+    verdict = _numeric(OK).run(VERIFIER, SOLUTION, BUDGET)
+    assert verdict.reason is Reason.CRASH and verdict.value is None
+    flipped = {**NUM_VERIFIER, "direction": "max", "value": "1/2"}
+    assert _numeric(flipped).run(VERIFIER, SOLUTION, BUDGET).reason is Reason.CRASH
+
+
+def test_a_negative_report_without_a_kind_is_still_rejected() -> None:
+    """A solution that never loads (failed replay) gets a report with no direction."""
+    verdict = _numeric({"ok": False, "why": "replay failed", "axioms": []}).run(
+        VERIFIER, SOLUTION, BUDGET
+    )
+    assert verdict.reason is Reason.REJECTED and verdict.direction is Direction.MIN
+
+
+def test_a_value_for_a_boolean_spec_is_a_crash() -> None:
+    backend = _backend(**{CHECK_SOLUTION.name: Scripted(report={**OK, "value": "3"})})
+    assert backend.run(VERIFIER, SOLUTION, BUDGET).reason is Reason.CRASH
+
+
+def test_an_oversized_value_is_rejected() -> None:
+    report = {**NUM_VERIFIER, "valueType": "Nat", "value": "9" * 6000}
+    backend = _backend(
+        **{
+            CHECK_VERIFIER.name: Scripted(report={**NUM_VERIFIER, "valueType": "Nat"}),
+            CHECK_SOLUTION.name: Scripted(report=report),
+        }
+    )
+    verdict = backend.run(VERIFIER, SOLUTION, BUDGET)
+    assert verdict.reason is Reason.REJECTED and "too large" in verdict.detail
+
+
+@pytest.mark.parametrize("literal", ["", "1.5", "1/0", "x", "3"])
+def test_a_malformed_rat_from_the_checker_is_a_crash(literal: str) -> None:
+    verdict = _numeric({**NUM_VERIFIER, "value": literal}).run(VERIFIER, SOLUTION, BUDGET)
+    assert verdict.reason is Reason.CRASH
+
+
+def test_direction_and_value_type_must_come_together() -> None:
+    assert extract_checker_report(frame_line("n", {"ok": True, "direction": "min"}), "n") is None
+    assert extract_checker_report(frame_line("n", {"ok": True, "valueType": "Nat"}), "n") is None
+    bogus = {"ok": True, "direction": "sideways", "valueType": "Nat"}
+    assert extract_checker_report(frame_line("n", bogus), "n") is None
+    real = {"ok": True, "valueType": "Real", "direction": "min"}
+    assert extract_checker_report(frame_line("n", real), "n") is None
+
+
+@pytest.mark.parametrize(
+    ("value_type", "literal", "expected"),
+    [
+        ("Nat", "0", 0),
+        ("Int", "-12", -12),
+        ("Rat", "6/4", Fraction(3, 2)),
+        ("Rat", "5/1", Fraction(5)),
+    ],
+)
+def test_parse_value(value_type: str, literal: str, expected: object) -> None:
+    value = parse_value(value_type, literal)
+    assert value == expected and type(value) is type(expected)
+
+
+@pytest.mark.parametrize(
+    ("value_type", "literal"),
+    [("Nat", "-1"), ("Int", "1/2"), ("Rat", "1"), ("Real", "1"), ("Nat", " 1")],
+)
+def test_parse_value_refuses_malformed_literals(value_type: str, literal: str) -> None:
+    with pytest.raises(ValueError):
+        parse_value(value_type, literal)
+
+
+def test_parse_value_distinguishes_too_large() -> None:
+    with pytest.raises(ValueTooLarge):
+        parse_value("Nat", "1" * 10_000)
+    with pytest.raises(ValueTooLarge):
+        parse_value("Nat", str(2**9000))

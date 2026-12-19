@@ -11,10 +11,19 @@ from __future__ import annotations
 
 import pytest
 
-from judge.core.selftest import Fixture, run_selftest
+from judge.core.backend import Backend
+from judge.core.selftest import CaseResult, Fixture, run_selftest
 from judge.core.types import Budget, Reason
 from judge.lean.backend import LeanGvisorBackend, LeanLocalInsecureBackend
 from judge.lean.fixtures import ALL_FIXTURES, SELFTEST_BUDGET, SPEC_PROP
+
+
+def _check(backend: Backend, fixture: Fixture) -> None:
+    """Reason, and for numeric fixtures the exact value and the direction."""
+    verdict = backend.run(fixture.verifier_src, fixture.solution, fixture.budget or SELFTEST_BUDGET)
+    case = CaseResult(fixture=fixture, verdict=verdict, elapsed_s=0.0)
+    assert case.passed, case.describe()
+    assert verdict.accepted == (verdict.reason is Reason.ACCEPTED)
 
 
 @pytest.mark.parametrize("fixture", ALL_FIXTURES, ids=lambda f: f.name)
@@ -23,11 +32,7 @@ def test_fixture_against_local_backend(
 ) -> None:
     if fixture.requires_isolation:
         pytest.skip("fixture needs real isolation; local backend provides none")
-    verdict = lean_local.run(
-        fixture.verifier_src, fixture.solution, fixture.budget or SELFTEST_BUDGET
-    )
-    assert verdict.reason in fixture.expected, f"detail: {verdict.detail}"
-    assert verdict.accepted == (verdict.reason is Reason.ACCEPTED)
+    _check(lean_local, fixture)
 
 
 def test_local_suite_has_no_false_accepts(lean_local: LeanLocalInsecureBackend) -> None:
@@ -39,10 +44,7 @@ def test_local_suite_has_no_false_accepts(lean_local: LeanLocalInsecureBackend) 
 @pytest.mark.slow
 @pytest.mark.parametrize("fixture", ALL_FIXTURES, ids=lambda f: f.name)
 def test_fixture_against_gvisor_backend(lean_gvisor: LeanGvisorBackend, fixture: Fixture) -> None:
-    verdict = lean_gvisor.run(
-        fixture.verifier_src, fixture.solution, fixture.budget or SELFTEST_BUDGET
-    )
-    assert verdict.reason in fixture.expected, f"detail: {verdict.detail}"
+    _check(lean_gvisor, fixture)
 
 
 @pytest.mark.slow

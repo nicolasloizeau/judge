@@ -42,6 +42,7 @@ import shutil
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +50,7 @@ from judge.core.backends.gvisor import DEFAULT_GRACE_S, GvisorBackend
 from judge.core.backends.local import ProcessLimits, run_process
 from judge.core.policy import DEFAULT_POLICY, BindMount, SandboxPolicy
 from judge.core.protocol import RawOutcome, extract_frame, new_nonce, truncate_detail
-from judge.core.types import Budget, Reason, Verdict
+from judge.core.types import MAX_VALUE_BITS, Budget, Direction, Reason, Value, Verdict, check_value
 from judge.lean.header import DEFAULT_ALLOW, HeaderError, merged_allowlist, parse_allow_header
 from judge.lean.image import (
     CHECKER_RELPATH,
@@ -144,14 +145,60 @@ def harness_args(
 # -- the checker's report -----------------------------------------------------
 
 
+VALUE_TYPES = ("Nat", "Int", "Rat")
+"""The number types a numeric ``Spec`` may be a predicate on."""
+
+_INT_LITERAL = re.compile(r"^-?[0-9]+$")
+_RAT_LITERAL = re.compile(r"^(-?[0-9]+)/([0-9]+)$")
+_MAX_LITERAL_CHARS = 2 * (MAX_VALUE_BITS // 3 + 2) + 1
+"""Longer than any literal :data:`MAX_VALUE_BITS` allows; checked before ``int()``."""
+
+
+class ValueTooLarge(ValueError):
+    """The solution's ``value`` is a well-formed literal beyond the size bound."""
+
+
+def parse_value(value_type: str, literal: str) -> Value:
+    """The checker's literal as a Python value: ``int`` for ``Nat`` / ``Int``,
+    :class:`~fractions.Fraction` for ``Rat``.
+
+    Raises :class:`ValueTooLarge` for a literal beyond the size bound (the
+    solver's doing) and ``ValueError`` for anything malformed (the checker's).
+    """
+    if len(literal) > _MAX_LITERAL_CHARS:
+        raise ValueTooLarge(f"value has {len(literal)} digits")
+    if value_type in ("Nat", "Int"):
+        if not _INT_LITERAL.match(literal) or (value_type == "Nat" and literal.startswith("-")):
+            raise ValueError(f"malformed {value_type} literal {literal[:40]!r}")
+        value: Value = int(literal)
+    elif value_type == "Rat":
+        match = _RAT_LITERAL.match(literal)
+        if match is None or int(match.group(2)) == 0:
+            raise ValueError(f"malformed Rat literal {literal[:40]!r}")
+        value = Fraction(int(match.group(1)), int(match.group(2)))
+    else:
+        raise ValueError(f"unknown value type {value_type!r}")
+    try:
+        return check_value(value)
+    except ValueError as exc:
+        raise ValueTooLarge(str(exc)) from None
+
+
 @dataclass(frozen=True, slots=True)
 class CheckerReport:
-    """What ``judge-lean-check`` printed, framed with the run's nonce."""
+    """What ``judge-lean-check`` printed, framed with the run's nonce.
+
+    For a numeric ``Spec``, ``direction`` and ``value_type`` are set (both
+    modes) and ``value`` is the literal ``value`` reduced to (solution mode).
+    """
 
     ok: bool
     why: str
     axioms: tuple[str, ...]
     spec_is_prop: bool
+    direction: Direction | None = None
+    value_type: str = ""
+    value: str = ""
 
     @classmethod
     def from_payload(cls, data: dict[str, Any]) -> CheckerReport:
@@ -161,11 +208,20 @@ class CheckerReport:
         axioms = data.get("axioms", [])
         if not isinstance(axioms, list):
             raise ValueError("checker report: 'axioms' is not a list")
+        direction = str(data.get("direction", ""))
+        value_type = str(data.get("valueType", ""))
+        if value_type and value_type not in VALUE_TYPES:
+            raise ValueError(f"checker report: unknown valueType {value_type[:20]!r}")
+        if bool(direction) != bool(value_type):
+            raise ValueError("checker report: direction and valueType disagree")
         return cls(
             ok=ok,
             why=truncate_detail(str(data.get("why", ""))),
             axioms=tuple(str(a) for a in axioms),
             spec_is_prop=data.get("specIsProp") is True,
+            direction=Direction(direction) if direction else None,
+            value_type=value_type,
+            value=str(data.get("value", "")),
         )
 
 
@@ -344,8 +400,13 @@ class LeanBackendBase:
         digest = self.image_digest()
         solution_bytes = len(solution.encode("utf-8", "surrogatepass"))
         usage = _Usage()
+        # Known once the verifier has been checked: None for a boolean Spec.
+        direction: Direction | None = None
+        value_type = ""
 
-        def verdict(reason: Reason, detail: str, **extra: Any) -> Verdict:
+        def verdict(
+            reason: Reason, detail: str, value: Value | None = None, **extra: Any
+        ) -> Verdict:
             host_info = dict(host)
             host_info.update(extra)
             return Verdict.make(
@@ -355,6 +416,8 @@ class LeanBackendBase:
                 image_digest=digest,
                 host=host_info,
                 detail=truncate_detail(detail),
+                value=value,
+                direction=direction,
             )
 
         if solution_bytes > budget.max_solution_bytes:
@@ -389,6 +452,8 @@ class LeanBackendBase:
                 return verdict(*report, stage=CHECK_VERIFIER.name)
             if not report.ok:
                 return verdict(Reason.BUILD_FAILED, report.why, stage=CHECK_VERIFIER.name)
+            direction = report.direction
+            value_type = report.value_type
 
             # Stage 2: elaborate the solution. Its stdout is never read.
             _write_source(scratch.solution / f"{MODULE_SOLUTION}.lean", solution)
@@ -406,14 +471,37 @@ class LeanBackendBase:
             report = self._checker_report(raw, nonce)
             if isinstance(report, tuple):
                 return verdict(*report, stage=CHECK_SOLUTION.name)
-            extra = {
+            extra: dict[str, Any] = {
                 "stage": CHECK_SOLUTION.name,
                 "axioms": list(report.axioms),
                 "spec_is_prop": report.spec_is_prop,
             }
-            if report.ok:
+            if direction is not None:
+                extra["value_type"] = value_type
+            if not report.ok:
+                # Includes solutions that never load (a failed replay, a
+                # duplicate declaration): such a report has no kind at all.
+                return verdict(Reason.REJECTED, report.why, **extra)
+            if report.direction is not direction or report.value_type != value_type:
+                # The verifier olean is read-only after stage 1; two checker
+                # runs over it disagreeing on an *accepting* report is the
+                # checker failing, never a verdict.
+                return verdict(
+                    Reason.CRASH, "checker stages disagree about the kind of Spec", **extra
+                )
+            if direction is None:
+                if report.value:
+                    return verdict(
+                        Reason.CRASH, "checker reported a value for a boolean Spec", **extra
+                    )
                 return verdict(Reason.ACCEPTED, "", **extra)
-            return verdict(Reason.REJECTED, report.why, **extra)
+            try:
+                value = parse_value(value_type, report.value)
+            except ValueTooLarge as exc:
+                return verdict(Reason.REJECTED, f"`value` is too large: {exc}", **extra)
+            except ValueError as exc:
+                return verdict(Reason.CRASH, f"checker reported a bad value: {exc}", **extra)
+            return verdict(Reason.ACCEPTED, "", value, **extra)
         finally:
             scratch.cleanup()
 
