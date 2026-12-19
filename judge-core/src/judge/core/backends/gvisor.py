@@ -27,12 +27,12 @@ from judge.core.protocol import (
     RawOutcome,
     Request,
     new_nonce,
-    read_contract,
+    preflight,
     resolve_seed,
     truncate_detail,
     verdict_from_outcome,
 )
-from judge.core.types import Budget, ContractError, ContractReader, Reason, Verdict
+from judge.core.types import Budget, ContractReader, Verdict
 
 log = logging.getLogger(__name__)
 
@@ -56,9 +56,8 @@ class GvisorBackend:
         grace_s: float = DEFAULT_GRACE_S,
         contract: ContractReader | None = None,
     ) -> None:
-        """``contract`` reads a verifier source on the host and says which entry
-        point the harness must call (see :data:`~judge.core.types.ContractReader`).
-        Without one, every verifier is boolean."""
+        """``contract`` picks the harness' entry point from the verifier source
+        (:data:`~judge.core.types.ContractReader`); without one, all are boolean."""
         self.image = image
         self.contract = contract
         self.policy = policy
@@ -109,26 +108,15 @@ class GvisorBackend:
         digest = self.image_digest()
         solution_bytes = len(solution.encode("utf-8", "surrogatepass"))
 
-        if solution_bytes > budget.max_solution_bytes:
+        direction, early = preflight(self.contract, verifier_src, solution_bytes, budget)
+        if early is not None:
             return Verdict.make(
-                Reason.SOLUTION_TOO_LARGE,
+                early[0],
                 used=Budget(0.0, 0.0, 0, solution_bytes),
                 seed=seed,
                 image_digest=digest,
                 host=host,
-                detail=f"{solution_bytes} > max_solution_bytes={budget.max_solution_bytes}",
-            )
-
-        try:
-            direction = read_contract(self.contract, verifier_src)
-        except ContractError as exc:
-            return Verdict.make(
-                Reason.VERIFIER_FAULT,
-                used=Budget(0.0, 0.0, 0, solution_bytes),
-                seed=seed,
-                image_digest=digest,
-                host=host,
-                detail=truncate_detail(str(exc)),
+                detail=early[1],
             )
 
         request = Request(

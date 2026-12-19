@@ -35,6 +35,7 @@ from typing import Any
 
 from judge.core.types import (
     Budget,
+    ContractError,
     ContractReader,
     Direction,
     Reason,
@@ -81,12 +82,23 @@ def resolve_seed(seed: int | None) -> int:
     return seed
 
 
-def read_contract(contract: ContractReader | None, verifier_src: str) -> Direction | None:
-    """Apply a backend's contract reader; no reader means a boolean verifier.
+def preflight(
+    contract: ContractReader | None, verifier_src: str, solution_bytes: int, budget: Budget
+) -> tuple[Direction | None, tuple[Reason, str] | None]:
+    """What a single-process backend decides before starting a sandbox.
 
-    Raises :class:`~judge.core.types.ContractError` as the reader does.
+    Returns ``(direction, None)`` to go ahead -- the direction the contract
+    reader found (``None``: boolean; no reader: always boolean) -- or
+    ``(None, (reason, detail))`` when the run ends here: the solution is too
+    large, or the verifier declares an incoherent contract.
     """
-    return None if contract is None else contract(verifier_src)
+    if solution_bytes > budget.max_solution_bytes:
+        why = f"{solution_bytes} > max_solution_bytes={budget.max_solution_bytes}"
+        return None, (Reason.SOLUTION_TOO_LARGE, why)
+    try:
+        return (None if contract is None else contract(verifier_src)), None
+    except ContractError as exc:
+        return None, (Reason.VERIFIER_FAULT, truncate_detail(str(exc)))
 
 
 def truncate_detail(text: str, limit: int = MAX_DETAIL_CHARS) -> str:

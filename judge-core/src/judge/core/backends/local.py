@@ -31,12 +31,12 @@ from judge.core.protocol import (
     RawOutcome,
     Request,
     new_nonce,
-    read_contract,
+    preflight,
     resolve_seed,
     truncate_detail,
     verdict_from_outcome,
 )
-from judge.core.types import Budget, ContractError, ContractReader, Reason, Verdict
+from judge.core.types import Budget, ContractReader, Verdict
 
 log = logging.getLogger(__name__)
 
@@ -335,26 +335,15 @@ class LocalInsecureBackend:
         host = self.host_info()
         solution_bytes = len(solution.encode("utf-8", "surrogatepass"))
 
-        if solution_bytes > budget.max_solution_bytes:
+        direction, early = preflight(self.contract, verifier_src, solution_bytes, budget)
+        if early is not None:
             return Verdict.make(
-                Reason.SOLUTION_TOO_LARGE,
+                early[0],
                 used=Budget(0.0, 0.0, 0, solution_bytes),
                 seed=seed,
                 image_digest=self._image_digest,
                 host=host,
-                detail=f"{solution_bytes} > max_solution_bytes={budget.max_solution_bytes}",
-            )
-
-        try:
-            direction = read_contract(self.contract, verifier_src)
-        except ContractError as exc:
-            return Verdict.make(
-                Reason.VERIFIER_FAULT,
-                used=Budget(0.0, 0.0, 0, solution_bytes),
-                seed=seed,
-                image_digest=self._image_digest,
-                host=host,
-                detail=truncate_detail(str(exc)),
+                detail=early[1],
             )
 
         request = Request(

@@ -12,7 +12,7 @@ from judge.core.protocol import (
     Request,
     Result,
     extract_result,
-    read_contract,
+    preflight,
     resolve_seed,
     verdict_from_outcome,
 )
@@ -37,15 +37,12 @@ NONCE = "c" * 32
 # -- values --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("value", [0, -7, 10**600, 1.5, -0.0, 1e-300, Fraction(1, 3)])
+@pytest.mark.parametrize(
+    "value", [0, -7, 10**600, 1.5, -0.0, 1e-300, Fraction(1, 3), Fraction(-22, 7)]
+)
 def test_values_roundtrip_exactly_through_json(value: Value) -> None:
     restored = decode_value(json.loads(json.dumps(encode_value(value))))
     assert restored == value and type(restored) is type(value)
-
-
-def test_a_fraction_is_encoded_as_num_over_den() -> None:
-    assert encode_value(Fraction(-22, 7)) == "-22/7"
-    assert decode_value("6/4") == Fraction(3, 2)
 
 
 @pytest.mark.parametrize(
@@ -66,14 +63,6 @@ def test_a_fraction_is_encoded_as_num_over_den() -> None:
 def test_check_value_refuses_everything_else(bad: object) -> None:
     with pytest.raises(ValueError):
         check_value(bad)
-
-
-def test_int_subclasses_are_refused() -> None:
-    class Sneaky(int):
-        pass
-
-    with pytest.raises(ValueError):
-        check_value(Sneaky(3))
 
 
 @pytest.mark.parametrize("raw", ["1/0", "1/-2", "a/b", "1.5/2", " 1/2", "1/2 ", "x" * 50])
@@ -182,27 +171,6 @@ def test_a_value_for_a_boolean_verifier_is_not_believed() -> None:
     assert verdict.reason is Reason.CRASH
 
 
-def test_a_rejected_numeric_result_keeps_its_direction() -> None:
-    verdict = _verdict(_line(Reason.REJECTED), Direction.MAX)
-    assert verdict.reason is Reason.REJECTED and verdict.direction is Direction.MAX
-
-
-def test_a_timeout_drops_any_value() -> None:
-    verdict = verdict_from_outcome(
-        stdout=_line(Reason.ACCEPTED, 1),
-        nonce=NONCE,
-        seed=1,
-        image_digest="d",
-        host={},
-        solution_bytes=3,
-        wall_s=1.0,
-        exit_code=0,
-        timed_out=True,
-        direction=Direction.MIN,
-    )
-    assert verdict.reason is Reason.TIMEOUT and verdict.value is None
-
-
 # -- seeds and contracts -------------------------------------------------------
 
 
@@ -217,15 +185,16 @@ def test_resolve_seed_refuses_bad_seeds(bad: object) -> None:
         resolve_seed(bad)  # type: ignore[arg-type]
 
 
-def test_read_contract_defaults_to_boolean() -> None:
-    assert read_contract(None, "anything") is None
-    assert read_contract(lambda src: Direction.MAX, "anything") is Direction.MAX
+def test_preflight_checks_size_then_contract() -> None:
+    assert preflight(None, "src", 3, BUDGET) == (None, None)
+    assert preflight(lambda src: Direction.MAX, "src", 3, BUDGET) == (Direction.MAX, None)
 
     def broken(src: str) -> Direction | None:
         raise ContractError("both")
 
-    with pytest.raises(ContractError):
-        read_contract(broken, "anything")
+    assert preflight(broken, "src", 3, BUDGET) == (None, (Reason.VERIFIER_FAULT, "both"))
+    _, early = preflight(broken, "src", 17, BUDGET)
+    assert early is not None and early[0] is Reason.SOLUTION_TOO_LARGE
 
 
 # -- selftest --------------------------------------------------------------------

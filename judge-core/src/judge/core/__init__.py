@@ -27,7 +27,7 @@ from judge.core.protocol import (
     frame_line,
     new_nonce,
     new_seed,
-    read_contract,
+    preflight,
     resolve_seed,
     verdict_from_outcome,
 )
@@ -93,7 +93,7 @@ __all__ = [
     "frame_line",
     "new_nonce",
     "new_seed",
-    "read_contract",
+    "preflight",
     "resolve_seed",
     "run_process",
     "run_selftest",
