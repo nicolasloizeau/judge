@@ -497,67 +497,8 @@ def maximize(solution, rng):
     "anything",
     Reason.VERIFIER_FAULT,
     direction=Direction.MAX,
-    note="True == 1, but a bool is not a score",
-)
-
-SCORE_RETURNS_NAN = Fixture.of(
-    "score-returns-nan",
-    """
-def minimize(solution, rng):
-    return float("nan")
-""",
-    "anything",
-    Reason.VERIFIER_FAULT,
-    direction=Direction.MIN,
-    note="NaN compares false with every threshold; it is never a value",
-)
-
-SCORE_RETURNS_INF = Fixture.of(
-    "score-returns-inf",
-    """
-def minimize(solution, rng):
-    return float("-inf")
-""",
-    "anything",
-    Reason.VERIFIER_FAULT,
-    direction=Direction.MIN,
-)
-
-SCORE_RETURNS_STRING = Fixture.of(
-    "score-returns-string",
-    """
-def minimize(solution, rng):
-    return "0.5"
-""",
-    "anything",
-    Reason.VERIFIER_FAULT,
-    direction=Direction.MIN,
-)
-
-SCORE_RETURNS_FRACTION = Fixture.of(
-    "score-returns-fraction",
-    """
-from fractions import Fraction
-
-def minimize(solution, rng):
-    return Fraction(1, 3)
-""",
-    "anything",
-    Reason.VERIFIER_FAULT,
-    direction=Direction.MIN,
-    note="Python verifiers report int or float; exact rationals are Lean's",
-)
-
-SCORE_RETURNS_HUGE_INT = Fixture.of(
-    "score-returns-huge-int",
-    """
-def maximize(solution, rng):
-    return 10 ** 5000
-""",
-    "anything",
-    Reason.VERIFIER_FAULT,
-    direction=Direction.MAX,
-    note="values are bounded so that encoding one can never fail",
+    note="True == 1, but a bool is not a score (the harness unit tests cover NaN, "
+    "infinities, strings, Fraction, oversized ints, ...)",
 )
 
 BOTH_DIRECTIONS = Fixture.of(
@@ -666,11 +607,6 @@ NUMERIC_FIXTURES: tuple[Fixture, ...] = (
     MINIMIZE_INFEASIBLE,
     MINIMIZE_RAISES,
     SCORE_RETURNS_BOOL,
-    SCORE_RETURNS_NAN,
-    SCORE_RETURNS_INF,
-    SCORE_RETURNS_STRING,
-    SCORE_RETURNS_FRACTION,
-    SCORE_RETURNS_HUGE_INT,
     BOTH_DIRECTIONS,
     VERIFY_AND_MINIMIZE,
     DIRECTION_SWAPPED_AT_RUNTIME,

@@ -66,10 +66,12 @@ The solution `"0,1"` is `ACCEPTED` with `value = 15`.
 | raises | `REJECTED` — the solution is infeasible (`verify` raising is `VERIFIER_FAULT`) |
 | returns `bool`, NaN, ±inf, a `str`, `Fraction`, `Decimal`, an array, an int over 8192 bits | `VERIFIER_FAULT` |
 
-Which entry point a module has is decided by **parsing** it: a top-level `def`,
-assignment or import of `verify`, `minimize` or `maximize` (also inside top-level
-`if` / `try` / `with`, not inside functions or classes). Binding more than one of them
-is `VERIFIER_FAULT` before any sandbox starts. Ask the same question yourself with:
+Which entry point a module has is decided by **parsing** it, before anything runs:
+only a top-level `def minimize` / `def maximize` makes a verifier numeric. One bound
+any other way — `minimize = ...`, an import, a `def` inside an `if` — is not seen, and
+the verifier is treated as a `verify` verifier. Defining more than one of `verify`,
+`minimize`, `maximize` is `VERIFIER_FAULT` before any sandbox starts. Ask the same
+question yourself with:
 
 ```python
 from judge.python import read_direction
@@ -186,7 +188,7 @@ verifier is usually the practical choice.
 
 ## Checklist
 
-- [ ] Exactly one entry point: `minimize` or `maximize` (Python); `Spec.mono` or `Spec.anti` (Lean)
+- [ ] Exactly one entry point: a top-level `def minimize` or `def maximize` (Python); `Spec.mono` or `Spec.anti` (Lean)
 - [ ] The direction is the one your problem means — maximising a score needs `maximize` / `Spec.anti`, or `minimize` of its negation
 - [ ] Infeasible solutions return `None` (Python) or cannot prove `Spec value` (Lean)
 - [ ] Randomised scores: the platform passes a fixed `seed`

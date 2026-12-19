@@ -14,34 +14,18 @@ from judge.python.contract import entry_point, read_direction
         ("def verify(s, rng): return True", None),
         ("def minimize(s, rng): return 1.0", Direction.MIN),
         ("def maximize(s, rng): return 1", Direction.MAX),
-        ("minimize = lambda s, rng: 1.0", Direction.MIN),
-        ("from scoring import maximize", Direction.MAX),
-        ("from scoring import score as minimize", Direction.MIN),
-        ("import maximize", Direction.MAX),
-        ("if True:\n    def maximize(s, rng): return 1\n", Direction.MAX),
-        ("try:\n    pass\nexcept Exception:\n    minimize = None\n", Direction.MIN),
-        ("a, (minimize, b) = 1, (2, 3)", Direction.MIN),
         ("x = 1", None),
         ("", None),
+        # Only a top-level `def` counts: anything else leaves the verifier boolean.
+        ("minimize = lambda s, rng: 1.0", None),
+        ("from scoring import maximize", None),
+        ("if True:\n    def maximize(s, rng): return 1\n", None),
+        ("def verify(s, rng):\n    def minimize(): pass\n    return True\n", None),
+        ("class K:\n    def maximize(self): pass\n", None),
     ],
 )
-def test_direction_follows_the_top_level_binding(src: str, expected: Direction | None) -> None:
+def test_direction_follows_the_top_level_def(src: str, expected: Direction | None) -> None:
     assert read_direction(src) is expected
-
-
-def test_names_inside_functions_and_classes_do_not_count() -> None:
-    src = (
-        "def verify(s, rng):\n"
-        "    def minimize(): pass\n"
-        "    return True\n"
-        "class K:\n"
-        "    def maximize(self): pass\n"
-    )
-    assert read_direction(src) is None
-
-
-def test_attribute_assignment_does_not_bind_a_name() -> None:
-    assert read_direction("import types\nm = types.SimpleNamespace()\nm.minimize = 1\n") is None
 
 
 @pytest.mark.parametrize(
@@ -49,7 +33,6 @@ def test_attribute_assignment_does_not_bind_a_name() -> None:
     [
         "def minimize(s, r): return 1\ndef maximize(s, r): return 1\n",
         "def verify(s, r): return True\ndef minimize(s, r): return 1\n",
-        "def verify(s, r): return True\nmaximize = verify\n",
     ],
 )
 def test_more_than_one_entry_point_is_a_contract_error(src: str) -> None:
