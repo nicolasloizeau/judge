@@ -418,13 +418,15 @@ def test_stage_writability_is_exactly_one_directory_per_producing_stage() -> Non
 
 # -- numeric Spec ----------------------------------------------------------------
 
-NUM_VERIFIER = {"ok": True, "why": "", "axioms": [], "direction": "min", "valueType": "Rat"}
+NUM_VERIFIER = {"ok": True, "why": "", "axioms": [], "direction": "min"}
 
 
-def _numeric(solution_report: dict[str, Any]) -> FakeBackend:
+def _numeric(
+    solution_report: dict[str, Any], verifier_report: dict[str, Any] | None = None
+) -> FakeBackend:
     return _backend(
         **{
-            CHECK_VERIFIER.name: Scripted(report=NUM_VERIFIER),
+            CHECK_VERIFIER.name: Scripted(report=verifier_report or NUM_VERIFIER),
             CHECK_SOLUTION.name: Scripted(report=solution_report),
         }
     )
@@ -435,20 +437,12 @@ def test_numeric_acceptance_carries_the_exact_value_and_direction() -> None:
     assert verdict.accepted
     assert verdict.value == Fraction(-7, 3) and type(verdict.value) is Fraction
     assert verdict.direction is Direction.MIN
-    assert verdict.host["value_type"] == "Rat"
 
 
-@pytest.mark.parametrize(("value_type", "literal", "value"), [("Nat", "8", 8), ("Int", "-5", -5)])
-def test_nat_and_int_values_are_ints(value_type: str, literal: str, value: int) -> None:
-    report = {**NUM_VERIFIER, "valueType": value_type, "direction": "max"}
-    backend = _backend(
-        **{
-            CHECK_VERIFIER.name: Scripted(report=report),
-            CHECK_SOLUTION.name: Scripted(report={**report, "value": literal}),
-        }
-    )
-    verdict = backend.run(VERIFIER, SOLUTION, BUDGET)
-    assert verdict.value == value and type(verdict.value) is int
+def test_an_integer_literal_is_an_int_and_max_is_max() -> None:
+    report = {**NUM_VERIFIER, "direction": "max"}
+    verdict = _numeric({**report, "value": "-5"}, report).run(VERIFIER, SOLUTION, BUDGET)
+    assert verdict.value == -5 and type(verdict.value) is int
     assert verdict.direction is Direction.MAX
 
 
@@ -489,46 +483,27 @@ def test_a_value_for_a_boolean_spec_is_a_crash() -> None:
     assert backend.run(VERIFIER, SOLUTION, BUDGET).reason is Reason.CRASH
 
 
-@pytest.mark.parametrize(("value_type", "literal"), [("Nat", "9" * 6000), ("Rat", "1.5")])
-def test_a_value_the_codec_refuses_is_rejected(value_type: str, literal: str) -> None:
-    report = {**NUM_VERIFIER, "valueType": value_type}
-    backend = _backend(
-        **{
-            CHECK_VERIFIER.name: Scripted(report=report),
-            CHECK_SOLUTION.name: Scripted(report={**report, "value": literal}),
-        }
-    )
-    verdict = backend.run(VERIFIER, SOLUTION, BUDGET)
+@pytest.mark.parametrize("literal", ["9" * 6000, "1.5", "1/0", ""])
+def test_a_value_the_codec_refuses_is_rejected(literal: str) -> None:
+    verdict = _numeric({**NUM_VERIFIER, "value": literal}).run(VERIFIER, SOLUTION, BUDGET)
     assert verdict.reason is Reason.REJECTED and verdict.value is None
 
 
-def test_direction_and_value_type_must_come_together() -> None:
-    assert extract_checker_report(frame_line("n", {"ok": True, "direction": "min"}), "n") is None
-    assert extract_checker_report(frame_line("n", {"ok": True, "valueType": "Nat"}), "n") is None
-    bogus = {"ok": True, "direction": "sideways", "valueType": "Nat"}
+def test_a_bogus_direction_makes_the_report_unreadable() -> None:
+    bogus = {"ok": True, "direction": "sideways"}
     assert extract_checker_report(frame_line("n", bogus), "n") is None
-    real = {"ok": True, "valueType": "Real", "direction": "min"}
-    assert extract_checker_report(frame_line("n", real), "n") is None
 
 
 @pytest.mark.parametrize(
-    ("value_type", "literal", "expected"),
-    [
-        ("Nat", "0", 0),
-        ("Int", "-12", -12),
-        ("Rat", "6/4", Fraction(3, 2)),
-        ("Rat", "5/1", Fraction(5)),
-    ],
+    ("literal", "expected"),
+    [("0", 0), ("-12", -12), ("6/4", Fraction(3, 2)), ("5/1", Fraction(5))],
 )
-def test_parse_value(value_type: str, literal: str, expected: object) -> None:
-    value = parse_value(value_type, literal)
+def test_parse_value(literal: str, expected: object) -> None:
+    value = parse_value(literal)
     assert value == expected and type(value) is type(expected)
 
 
-@pytest.mark.parametrize(
-    ("value_type", "literal"),
-    [("Int", "1/2"), ("Rat", "1"), ("Rat", "1/0"), ("Nat", str(2**9000))],
-)
-def test_parse_value_refuses_what_is_not_a_value(value_type: str, literal: str) -> None:
+@pytest.mark.parametrize("literal", ["1/0", "1.5", "x", str(2**9000)])
+def test_parse_value_refuses_what_is_not_a_value(literal: str) -> None:
     with pytest.raises(ValueError):
-        parse_value(value_type, literal)
+        parse_value(literal)

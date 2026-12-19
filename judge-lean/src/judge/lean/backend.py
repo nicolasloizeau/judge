@@ -152,25 +152,20 @@ def harness_args(
 # -- the checker's report -----------------------------------------------------
 
 
-VALUE_TYPES = ("Nat", "Int", "Rat")
-"""The number types a numeric ``Spec`` may be a predicate on."""
-
-
-def parse_value(value_type: str, literal: str) -> Value:
-    """The checker's literal as a verdict value: ``int`` for ``Nat`` / ``Int``,
-    :class:`~fractions.Fraction` for ``Rat``. ``ValueError`` if it is not one,
-    including when it exceeds :data:`~judge.core.types.MAX_VALUE_BITS`."""
-    if value_type == "Rat":
-        return decode_value(literal)
-    return check_value(int(literal))
+def parse_value(literal: str) -> Value:
+    """The checker's literal as a verdict value: ``num/den`` (a ``Rat``) is a
+    :class:`~fractions.Fraction`, anything else (``Nat`` / ``Int``) an ``int``.
+    ``ValueError`` if it is neither, or exceeds
+    :data:`~judge.core.types.MAX_VALUE_BITS`."""
+    return decode_value(literal) if "/" in literal else check_value(int(literal))
 
 
 @dataclass(frozen=True, slots=True)
 class CheckerReport:
     """What ``judge-lean-check`` printed, framed with the run's nonce.
 
-    For a numeric ``Spec``, ``direction`` and ``value_type`` are set (both
-    modes) and ``value`` is the literal ``value`` reduced to (solution mode).
+    For a numeric ``Spec``, ``direction`` is set (both modes) and ``value`` is
+    the literal ``value`` reduced to (solution mode).
     """
 
     ok: bool
@@ -178,7 +173,6 @@ class CheckerReport:
     axioms: tuple[str, ...]
     spec_is_prop: bool
     direction: Direction | None = None
-    value_type: str = ""
     value: str = ""
 
     @classmethod
@@ -190,18 +184,12 @@ class CheckerReport:
         if not isinstance(axioms, list):
             raise ValueError("checker report: 'axioms' is not a list")
         direction = str(data.get("direction", ""))
-        value_type = str(data.get("valueType", ""))
-        if value_type and value_type not in VALUE_TYPES:
-            raise ValueError(f"checker report: unknown valueType {value_type[:20]!r}")
-        if bool(direction) != bool(value_type):
-            raise ValueError("checker report: direction and valueType disagree")
         return cls(
             ok=ok,
             why=truncate_detail(str(data.get("why", ""))),
             axioms=tuple(str(a) for a in axioms),
             spec_is_prop=data.get("specIsProp") is True,
             direction=Direction(direction) if direction else None,
-            value_type=value_type,
             value=str(data.get("value", "")),
         )
 
@@ -383,7 +371,6 @@ class LeanBackendBase:
         usage = _Usage()
         # Known once the verifier has been checked: None for a boolean Spec.
         direction: Direction | None = None
-        value_type = ""
 
         def verdict(
             reason: Reason, detail: str, value: Value | None = None, **extra: Any
@@ -434,7 +421,6 @@ class LeanBackendBase:
             if not report.ok:
                 return verdict(Reason.BUILD_FAILED, report.why, stage=CHECK_VERIFIER.name)
             direction = report.direction
-            value_type = report.value_type
 
             # Stage 2: elaborate the solution. Its stdout is never read.
             _write_source(scratch.solution / f"{MODULE_SOLUTION}.lean", solution)
@@ -457,14 +443,11 @@ class LeanBackendBase:
                 "axioms": list(report.axioms),
                 "spec_is_prop": report.spec_is_prop,
             }
-            if direction is not None:
-                extra["value_type"] = value_type
             if not report.ok:
                 # Includes solutions that never load (a failed replay, a
                 # duplicate declaration): such a report has no kind at all.
                 return verdict(Reason.REJECTED, report.why, **extra)
-            same_kind = report.direction is direction and report.value_type == value_type
-            if not same_kind or (direction is None and report.value):
+            if report.direction is not direction or (direction is None and report.value):
                 # The verifier olean is read-only after stage 1: two checker
                 # runs over it disagreeing on an *accepting* report is the
                 # checker failing, never a verdict.
@@ -472,7 +455,7 @@ class LeanBackendBase:
             if direction is None:
                 return verdict(Reason.ACCEPTED, "", **extra)
             try:
-                value = parse_value(value_type, report.value)
+                value = parse_value(report.value)
             except ValueError as exc:  # e.g. beyond MAX_VALUE_BITS
                 return verdict(Reason.REJECTED, f"`value` is not usable: {exc}", **extra)
             return verdict(Reason.ACCEPTED, "", value, **extra)
