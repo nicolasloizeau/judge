@@ -14,17 +14,53 @@ verdict = run(verifier_src, solution, budget)
 
 Only the contents of `verifier_src` change. Pick your language:
 
-| Language | Package | Verifier defines | Available inside |
-| --- | --- | --- | --- |
-| [Python](python.md) | `judge-python` | `verify(solution: str, rng) -> bool` | `numpy`, `scipy`, `sympy`, `mpmath` |
-| [Lean](lean.md) | `judge-lean` | `Spec : Sort u`; the solution defines `answer : Spec` | Lean core, Mathlib |
-
-Both languages also support **numeric** verifiers, which score a feasible solution
-instead of accepting or rejecting it — `minimize` / `maximize` in Python,
-`Spec : T → Prop` with a direction lemma in Lean. See [Numeric results](numeric.md).
+| Language | Package | Boolean verifier | Numeric verifier | Available inside |
+| --- | --- | --- | --- | --- |
+| [Python](python.md) | `judge-python` | `verify(solution, rng)` returns `True` | `minimize(solution, rng)` or `maximize(solution, rng)` returns a number | `numpy`, `scipy`, `sympy`, `mpmath` |
+| [Lean](lean.md) | `judge-lean` | `Spec : Sort u`; the solution proves `answer : Spec` | `Spec : T → Prop` with a direction lemma; the solution proves `answer : Spec value` | Lean core, Mathlib |
 
 Adding a language means adding a package and a row here — see [Adding a
 language](../development.md#adding-a-language).
+
+## Boolean or numeric
+
+Each language offers two kinds of verifier, and each language page has a section
+for both.
+
+A **boolean** verifier answers *is this solution right?* The verdict is accepted
+or not, and that is all.
+
+A **numeric** verifier answers *how good is this solution?* It reports a number `y`
+for every feasible solution, together with a **direction**: smaller is better
+(`min`) or larger is better (`max`).
+
+```python
+verdict.accepted     # True: the solution is feasible and was scored
+verdict.value        # y: int or float (Python), int or Fraction (Lean)
+verdict.direction    # Direction.MIN or Direction.MAX
+```
+
+`judge` does not compare `y` with anything. Whoever consumes the verdict holds the
+thresholds, e.g. a bid that pays for a solution with `y ≤ τ` on a minimisation
+problem. One verifier then serves every threshold, and the comparison stays out of
+code that runs inside the sandbox.
+
+Three rules hold for numeric verifiers in every language:
+
+**The direction is declared by the verifier, never chosen at runtime.** Python reads
+it from the source text before anything runs; Lean reads it from which lemma the
+verifier proves. A platform can learn it when a problem is posted.
+
+**`ACCEPTED` means feasible and scored.** `verdict.value` is set on an `ACCEPTED`
+verdict only. Every non-accepting verdict — infeasible, crashed, timed out — has
+`value = None`, and keeps its `direction` so you can tell what kind of problem it was.
+
+**Values are plain and exact.** Never `bool`, never NaN or an infinity, never a
+subclass. Integers (and a fraction's numerator and denominator) are bounded at
+8192 bits, about 2,500 digits. In JSON an `int` or `float` is a number and a
+`Fraction` is the string `"num/den"`.
+
+For a boolean verifier, `value` and `direction` are both `None`.
 
 ## What every language guarantees
 

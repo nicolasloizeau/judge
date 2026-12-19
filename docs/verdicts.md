@@ -61,7 +61,7 @@ class Verdict:
     `axioms` (what the accepted proof depended on) and `spec_is_prop`.
 
 `value`, `direction`
-:   Set by [numeric verifiers](verifiers/numeric.md). `value` is the number an
+:   Set by [numeric verifiers](verifiers/index.md#boolean-or-numeric). `value` is the number an
     accepted solution scored — `int` or `float` from Python, `int` or `Fraction`
     from Lean — and is `None` on every non-accepting verdict. `direction` says
     which way is better and is recorded whatever the reason. Both are `None` for

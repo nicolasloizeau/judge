@@ -21,7 +21,7 @@ Both language packages export a `run` of this shape. Runs `verifier_src` against
 `solution` under `budget`. For Python, `ACCEPTED` iff `verify(solution, rng)`
 returns exactly `True` within budget; for Lean, iff the kernel accepts
 `answer : Spec` under the axiom allowlist, with `budget` applied to each stage.
-[Numeric verifiers](verifiers/numeric.md) (`minimize` / `maximize`,
+[Numeric verifiers](verifiers/index.md#boolean-or-numeric) (`minimize` / `maximize`,
 `Spec : T → Prop`) are `ACCEPTED` with a `value` instead.
 
 `seed` fixes the RNG seed for Python (an int in `[0, 2**64)`) instead of drawing

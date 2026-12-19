@@ -45,7 +45,7 @@ verifier proves `Spec.mono` (minimise) or `Spec.anti` (maximise) at a statement 
 checker builds itself, and the solution declares `value : T` and proves
 `answer : Spec value`; the kernel reduces `value` to the literal the verdict
 reports. judge never compares `y` with a threshold — the caller does. See
-[Numeric results](https://nicolasloizeau.github.io/judge/verifiers/numeric/).
+[Boolean or numeric](https://nicolasloizeau.github.io/judge/verifiers/#boolean-or-numeric).
 
 Both inputs are hostile. Nothing here trusts either of them.
 
