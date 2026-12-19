@@ -1,5 +1,8 @@
 # judge
 
+[![ci](https://github.com/nicolasloizeau/judge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nicolasloizeau/judge/actions/workflows/ci.yml?query=branch%3Amain)
+[![docs](https://github.com/nicolasloizeau/judge/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/nicolasloizeau/judge/actions/workflows/docs.yml?query=branch%3Amain)
+
 Run an **untrusted verifier** against an **untrusted solution** inside a sandbox
 with a resource budget, and get back a structured verdict.
 
