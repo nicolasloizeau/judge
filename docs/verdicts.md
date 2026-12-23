@@ -12,12 +12,12 @@ verdict.accepted    # shorthand for `reason is Reason.ACCEPTED`
 
 | `Reason` | What happened |
 | --- | --- |
-| `ACCEPTED` | Python: `verify` returned exactly `True`, or `minimize` / `maximize` returned a well-formed number. Lean: the kernel accepted `answer : Spec` (or `answer : Spec value`) under the allowlist. Within budget |
-| `REJECTED` | Python: `verify` returned something that is not `True`, or `minimize` / `maximize` returned `None` or raised (infeasible). Lean: the solution did not elaborate, or the kernel or the allowlist refused it, or `value` is missing or does not reduce |
+| `ACCEPTED` | Python: `verify` returned exactly `True`, or a well-formed number when `DIRECTION` is declared. Lean: the kernel accepted `answer : Spec` (or `answer : Spec value`) under the allowlist. Within budget |
+| `REJECTED` | Python: `verify` returned something that is not `True`, or (with `DIRECTION`) returned `None` / `False` or raised (infeasible). Lean: the solution did not elaborate, or the kernel or the allowlist refused it, or `value` is missing or does not reduce |
 | `TIMEOUT` | wall clock or CPU budget exhausted (in any stage) |
 | `OOM` | memory budget exhausted (in any stage) |
 | `CRASH` | the sandbox died, or produced no verdict |
-| `VERIFIER_FAULT` | Python: the verifier raised, would not compile, defines no entry point or more than one, or a numeric entry point returned something that is not a number (`bool`, NaN, ±inf, ...) |
+| `VERIFIER_FAULT` | Python: the verifier raised, would not compile, defines no `verify`, declares an invalid `DIRECTION`, or a numeric `verify` returned something that is not a number (`bool`, NaN, ±inf, ...) |
 | `BUILD_FAILED` | Lean: the verifier did not elaborate, defines no usable `Spec`, uses a disallowed axiom, has a bad `-- judge: allow` header, or (numeric) has a missing, wrong or ambiguous `Spec.mono` / `Spec.anti` |
 | `SOLUTION_TOO_LARGE` | the solution exceeded `max_solution_bytes` |
 | `INTERNAL_ERROR` | judge itself failed — e.g. Docker would not start, or the checker binary is missing |

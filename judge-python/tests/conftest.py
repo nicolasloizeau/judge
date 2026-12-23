@@ -22,5 +22,5 @@ def gvisor_backend() -> GvisorBackend:
     if reason:
         pytest.skip(reason)
     # The package's factory, not a bare GvisorBackend: it carries the contract
-    # reader that routes minimize/maximize verifiers.
+    # reader that tells numeric verifiers from boolean ones.
     return python_gvisor_backend(DEFAULT_IMAGE_TAG)

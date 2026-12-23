@@ -38,8 +38,8 @@ witness to construct), the solution a module defining `answer`, and
 
 Both languages also have **numeric** verifiers, for optimisation problems: instead
 of yes/no they report a number `y` for a feasible solution, plus a direction. In
-Python the module defines `minimize(solution, rng)` or `maximize(solution, rng)`
-returning an `int` or `float`; which one is read from the source text before
+Python the module adds `DIRECTION = "min"` or `DIRECTION = "max"` and `verify`
+returns an `int` or `float`; the direction is read from the source text before
 anything runs. In Lean `Spec : T → Prop` with `T` one of `Nat`, `Int`, `Rat`, the
 verifier proves `Spec.mono` (minimise) or `Spec.anti` (maximise) at a statement the
 checker builds itself, and the solution declares `value : T` and proves
@@ -95,12 +95,12 @@ from the solution.
 
 | `Reason`             | What happened                                                      |
 | -------------------- | ------------------------------------------------------------------ |
-| `ACCEPTED`           | Python: `verify` returned exactly `True`, or `minimize`/`maximize` returned a finite number. Lean: the kernel accepted `answer : Spec` (or `answer : Spec value`) under the axiom allowlist. Within budget |
-| `REJECTED`           | Python: `verify` returned something that is not `True`, or `minimize`/`maximize` returned `None` or raised. Lean: the solution did not elaborate, or the kernel or the allowlist refused it |
+| `ACCEPTED`           | Python: `verify` returned exactly `True`, or a finite number when `DIRECTION` is declared. Lean: the kernel accepted `answer : Spec` (or `answer : Spec value`) under the axiom allowlist. Within budget |
+| `REJECTED`           | Python: `verify` returned something that is not `True`, or (with `DIRECTION`) returned `None` / `False` or raised. Lean: the solution did not elaborate, or the kernel or the allowlist refused it |
 | `TIMEOUT`            | wall clock or CPU budget exhausted (in any stage)                  |
 | `OOM`                | memory budget exhausted (in any stage)                             |
 | `CRASH`              | the sandbox died, or produced no verdict at all                    |
-| `VERIFIER_FAULT`     | Python: the verifier module raised, would not compile, defines no entry point or several, or scored with a non-number (`bool`, NaN, ±inf, ...) |
+| `VERIFIER_FAULT`     | Python: the verifier module raised, would not compile, defines no `verify`, declares an invalid `DIRECTION`, or scored with a non-number (`bool`, NaN, ±inf, ...) |
 | `BUILD_FAILED`       | Lean: the verifier did not elaborate, defines no usable `Spec`, uses a disallowed axiom, or (numeric) lacks a valid `Spec.mono`/`Spec.anti` |
 | `SOLUTION_TOO_LARGE` | the solution exceeded `max_solution_bytes`                         |
 | `INTERNAL_ERROR`     | judge itself failed (e.g. the sandbox would not launch)            |

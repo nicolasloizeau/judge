@@ -97,7 +97,7 @@ def test_local_backend_refuses_to_be_constructed_by_accident() -> None:
 
 
 def test_a_fixed_seed_is_recorded_and_reproduces_the_score(local: LocalInsecureBackend) -> None:
-    src = "def minimize(s, rng): return float(rng.random())"
+    src = 'DIRECTION = "min"\ndef verify(s, rng): return float(rng.random())'
     first = local.run(src, "x", DEFAULT_BUDGET, seed=7)
     second = local.run(src, "x", DEFAULT_BUDGET, seed=7)
     assert first.seed == second.seed == 7
@@ -105,14 +105,14 @@ def test_a_fixed_seed_is_recorded_and_reproduces_the_score(local: LocalInsecureB
 
 
 def test_fresh_seeds_give_different_scores(local: LocalInsecureBackend) -> None:
-    src = "def maximize(s, rng): return float(rng.random())"
+    src = 'DIRECTION = "max"\ndef verify(s, rng): return float(rng.random())'
     values = {local.run(src, "x", DEFAULT_BUDGET).value for _ in range(3)}
     assert len(values) == 3
 
 
 def test_a_contract_error_never_starts_a_sandbox(local: LocalInsecureBackend) -> None:
-    src = "def minimize(s, rng): return 1\ndef maximize(s, rng): return 1\n"
+    src = 'DIRECTION = "min"\nDIRECTION = "max"\ndef verify(s, rng): return 1\n'
     verdict = local.run(src, "x", DEFAULT_BUDGET)
     assert verdict.reason is Reason.VERIFIER_FAULT
-    assert "exactly one" in verdict.detail
+    assert "declare the direction once" in verdict.detail
     assert verdict.used.wall_s == 0.0

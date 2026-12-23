@@ -1,12 +1,13 @@
 # Python verifiers
 
-A verifier is a Python module — handed to `judge` as a string — defining **exactly
-one** of these functions at the top level:
+A verifier is a Python module — handed to `judge` as a string — defining
+`verify(solution, rng)` at the top level. An optional `DIRECTION` line says which
+kind it is:
 
-| Kind | The module defines | Accepted when |
+| Kind | The module has | Accepted when |
 | --- | --- | --- |
-| [Boolean](#boolean-verifiers-verify) | `verify(solution, rng) -> bool` | it returns `True` |
-| [Numeric](#numeric-verifiers-minimize-maximize) | `minimize(solution, rng)` or `maximize(solution, rng)`, returning an `int` or a `float` | it returns a number, which becomes `verdict.value` |
+| [Boolean](#boolean-verifiers-verify) | no `DIRECTION` | `verify` returns `True` |
+| [Numeric](#numeric-verifiers-direction) | `DIRECTION = "min"` or `DIRECTION = "max"` | `verify` returns an `int` or a `float`, which becomes `verdict.value` |
 
 `solution` is a `str` and `rng` a `numpy.random.Generator`. Anything else the
 function does — a different return value, an exception, a hang, a crash — is a
@@ -111,17 +112,18 @@ return bool(np.all(a == b))  # correct
 wrong shape should not accept a submission by accident. Wrap computed results in
 `bool(...)`.
 
-## Numeric verifiers: `minimize` / `maximize`
+## Numeric verifiers: `DIRECTION`
 
-For an optimisation problem, score the solution instead of accepting or rejecting
-it. Define one of:
+For an optimisation problem, `verify` scores the solution instead of accepting or
+rejecting it. Declare which way is better, once, at the top level:
 
 ```python
-def minimize(solution: str, rng: numpy.random.Generator) -> int | float: ...   # smaller is better
-def maximize(solution: str, rng: numpy.random.Generator) -> int | float: ...   # larger is better
+DIRECTION = "min"   # smaller is better; "max": larger is better
+
+def verify(solution: str, rng: numpy.random.Generator) -> int | float | None: ...
 ```
 
-The number you return becomes `verdict.value`, and the function you chose becomes
+The number you return becomes `verdict.value`, and `DIRECTION` becomes
 `verdict.direction`. `judge` never compares the value with a threshold — the
 caller does. See [Boolean or numeric](index.md#boolean-or-numeric).
 
@@ -131,7 +133,9 @@ caller does. See [Boolean or numeric](index.md#boolean-or-numeric).
 # Pack the given weights into two bins; minimise the heavier bin.
 WEIGHTS = [8, 7, 6, 5, 4]
 
-def minimize(solution: str, rng):
+DIRECTION = "min"
+
+def verify(solution: str, rng):
     picked = {int(i) for i in solution.split(",")}   # raises on junk: infeasible
     if not picked <= set(range(len(WEIGHTS))):
         return None                                  # infeasible
@@ -147,22 +151,25 @@ The solution `"0,1"` is `ACCEPTED` with `value = 15` and `direction = min`.
 | --- | --- |
 | returns an `int` or a finite `float` | `ACCEPTED`, `value` = that number |
 | returns a numpy integer or floating scalar | `ACCEPTED`, converted to `int` / `float` |
-| returns `None` | `REJECTED` — the solution is infeasible |
-| raises | `REJECTED` — the solution is infeasible (unlike `verify`, where raising is `VERIFIER_FAULT`) |
-| returns `bool`, NaN, ±inf, a `str`, `Fraction`, `Decimal`, an array, an int over 8192 bits | `VERIFIER_FAULT` |
+| returns `None` or `False` | `REJECTED` — the solution is infeasible |
+| raises | `REJECTED` — the solution is infeasible (unlike a boolean verifier, where raising is `VERIFIER_FAULT`) |
+| returns `True`, a numpy bool, NaN, ±inf, a `str`, `Fraction`, `Decimal`, an array, an int over 8192 bits | `VERIFIER_FAULT` |
 
 A float score is what your code computed in the pinned image. If the thresholds a
 caller will use sit close to achievable values, round inside the verifier (or
 leave a margin): a different CPU can change the last bits of a floating-point
 computation.
 
-### One entry point, read from the source
+`True == 1` in Python, so a score of 1 must be returned as `1`, never `True`.
 
-Which function a module has is decided by **parsing** its source, before anything
-runs: only a top-level `def minimize` / `def maximize` makes a verifier numeric. One
-bound any other way — `minimize = ...`, an import, a `def` inside an `if` — is not
-seen, and the verifier is treated as a `verify` verifier. Defining more than one of
-`verify`, `minimize`, `maximize` is `VERIFIER_FAULT` before any sandbox starts.
+### The direction, read from the source
+
+The kind is decided by **parsing** the source, before anything runs. It must be a
+single top-level `DIRECTION = "min"` or `DIRECTION = "max"` with a string literal.
+Any other binding of the name — assigned twice, another value, a computed one, an
+annotated one, an import, one inside an `if` or a function — is `VERIFIER_FAULT`
+before any sandbox starts. The harness is told the direction by the host and never
+reads `DIRECTION` itself.
 
 Nothing the verifier or the solution does at runtime can therefore change the
 direction, and you can ask for it without running anything:
@@ -170,7 +177,7 @@ direction, and you can ask for it without running anything:
 ```python
 from judge.python import read_direction
 
-read_direction(verifier_src)   # None (verify), Direction.MIN or Direction.MAX
+read_direction(verifier_src)   # None (boolean), Direction.MIN or Direction.MAX
 ```
 
 ### Fixed seeds
@@ -239,7 +246,7 @@ judge verify --verifier verifier.py --solution solution.txt
 
 Every verifier:
 
-- [ ] Exactly one of `verify`, `minimize`, `maximize`, as a top-level `def`
+- [ ] `verify` as a top-level `def`
 - [ ] Randomness comes from `rng`
 - [ ] Setup leaves the solution enough budget to run
 - [ ] Passes against the gVisor backend, not just the local one
@@ -251,7 +258,8 @@ Boolean:
 
 Numeric:
 
-- [ ] The direction is the one your problem means: `maximize` for a score, `minimize` for a cost
-- [ ] Infeasible solutions return `None` (or raise)
+- [ ] One top-level `DIRECTION`: `"max"` for a score, `"min"` for a cost
+- [ ] Infeasible solutions return `None` (or `False`, or raise)
+- [ ] A score is never returned as a `bool`
 - [ ] Randomised scores: the caller passes a fixed `seed`
 - [ ] Float scores: rounded, or thresholds with a margin

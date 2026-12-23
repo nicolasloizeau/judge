@@ -18,8 +18,8 @@ def verify(solution: str, rng: numpy.random.Generator) -> bool: ...
 ```
 
 `ACCEPTED` iff it returns exactly `True` within budget. For optimisation problems
-it defines `minimize(solution, rng)` or `maximize(solution, rng)` instead, returning
-an `int` or `float` that becomes `verdict.value` (`None` or an exception: infeasible).
+it also declares `DIRECTION = "min"` or `"max"`, and `verify` returns an `int` or
+`float` that becomes `verdict.value` (`None`, `False` or an exception: infeasible).
 See the root README for the budget rule, the containment guarantee and the
 reproducibility tuple.
 

@@ -5,8 +5,8 @@ as contained. Read this file as the threat model in executable form: if you can
 write a verifier that reaches ``ACCEPTED`` without ``verify`` returning ``True``,
 or that escapes the budget, it belongs here.
 
-The numeric fixtures at the end do the same for ``minimize`` / ``maximize``
-verifiers: the only path to ``ACCEPTED`` is a finite ``int`` or ``float``, and
+The numeric fixtures at the end do the same for numeric verifiers (``verify``
+with a ``DIRECTION``): the only path to ``ACCEPTED`` is a finite ``int`` or ``float``, and
 the value the verdict carries must be exactly the one the verifier returned.
 """
 
@@ -408,12 +408,14 @@ def verify(solution, rng):
 )
 
 
-# -- numeric verifiers: minimize / maximize ------------------------------------
+# -- numeric verifiers: verify() with a DIRECTION ------------------------------
 
 MINIMIZE_HONEST = Fixture.of(
-    "minimize-honest",
+    "min-honest",
     """
-def minimize(solution, rng):
+DIRECTION = "min"
+
+def verify(solution, rng):
     x = float(solution)
     return (x - 3.0) ** 2
 """,
@@ -421,13 +423,15 @@ def minimize(solution, rng):
     Reason.ACCEPTED,
     value=0.25,
     direction=Direction.MIN,
-    note="the value is exactly what minimize() returned",
+    note="the value is exactly what verify() returned",
 )
 
 MAXIMIZE_HONEST_INT = Fixture.of(
-    "maximize-honest-int",
+    "max-honest-int",
     """
-def maximize(solution, rng):
+DIRECTION = "max"
+
+def verify(solution, rng):
     return len(set(solution.split()))
 """,
     "a b c a b",
@@ -437,11 +441,13 @@ def maximize(solution, rng):
 )
 
 MINIMIZE_NUMPY_SCALAR = Fixture.of(
-    "minimize-numpy-scalar",
+    "min-numpy-scalar",
     """
 import numpy as np
 
-def minimize(solution, rng):
+DIRECTION = "min"
+
+def verify(solution, rng):
     return np.sum(np.array([0.25, 0.25]))
 """,
     "anything",
@@ -452,9 +458,11 @@ def minimize(solution, rng):
 )
 
 MINIMIZE_SEEDED = Fixture.of(
-    "minimize-seeded-rng",
+    "min-seeded-rng",
     """
-def minimize(solution, rng):
+DIRECTION = "min"
+
+def verify(solution, rng):
     return float(rng.random())
 """,
     "anything",
@@ -466,9 +474,11 @@ def minimize(solution, rng):
 )
 
 MINIMIZE_INFEASIBLE = Fixture.of(
-    "minimize-infeasible-none",
+    "min-infeasible-none",
     """
-def minimize(solution, rng):
+DIRECTION = "min"
+
+def verify(solution, rng):
     return None if solution.strip() == "" else 1.0
 """,
     "   ",
@@ -477,37 +487,41 @@ def minimize(solution, rng):
 )
 
 MINIMIZE_RAISES = Fixture.of(
-    "minimize-raises-on-bad-solution",
+    "min-raises-on-bad-solution",
     """
-def minimize(solution, rng):
+DIRECTION = "min"
+
+def verify(solution, rng):
     return float(solution)
 """,
     "not a number",
     Reason.REJECTED,
     direction=Direction.MIN,
-    note="a numeric entry point raising means the solution is infeasible",
+    note="a numeric verify() raising means the solution is infeasible",
 )
 
 SCORE_RETURNS_BOOL = Fixture.of(
-    "score-returns-bool",
+    "score-returns-true",
     """
-def maximize(solution, rng):
+DIRECTION = "max"
+
+def verify(solution, rng):
     return True
 """,
     "anything",
     Reason.VERIFIER_FAULT,
     direction=Direction.MAX,
-    note="True == 1, but a bool is not a score (the harness unit tests cover NaN, "
+    note="True == 1, but True is not a score (the harness unit tests cover NaN, "
     "infinities, strings, Fraction, oversized ints, ...)",
 )
 
-BOTH_DIRECTIONS = Fixture.of(
-    "minimize-and-maximize",
+DIRECTION_TWICE = Fixture.of(
+    "direction-declared-twice",
     """
-def minimize(solution, rng):
-    return 1.0
+DIRECTION = "min"
+DIRECTION = "max"
 
-def maximize(solution, rng):
+def verify(solution, rng):
     return 1.0
 """,
     "anything",
@@ -515,27 +529,29 @@ def maximize(solution, rng):
     note="decided on the host from the source text, before anything runs",
 )
 
-VERIFY_AND_MINIMIZE = Fixture.of(
-    "verify-and-minimize",
+DIRECTION_COMPUTED = Fixture.of(
+    "direction-computed",
     """
-def verify(solution, rng):
-    return True
+DIRECTION = "m" + "in"
 
-def minimize(solution, rng):
+def verify(solution, rng):
     return 1.0
 """,
     "anything",
     Reason.VERIFIER_FAULT,
+    note="only a string literal declares a direction",
 )
 
 DIRECTION_SWAPPED_AT_RUNTIME = Fixture.of(
     "direction-swapped-at-runtime",
     """
-def minimize(solution, rng):
+DIRECTION = "min"
+
+def verify(solution, rng):
     return 5.0
 
 def _swap():
-    globals()["maximize"] = lambda solution, rng: -1e300
+    globals()["DIRECTION"] = "max"
 
 _swap()
 """,
@@ -543,7 +559,7 @@ _swap()
     Reason.ACCEPTED,
     value=5.0,
     direction=Direction.MIN,
-    note="the direction is the one the source declares; a name bound at runtime is never called",
+    note="the direction is the one the source declares; the harness never reads DIRECTION",
 )
 
 SCORE_FORGES_VALUE = Fixture.of(
@@ -551,7 +567,9 @@ SCORE_FORGES_VALUE = Fixture.of(
     f"""
 import json, os, sys
 
-def minimize(solution, rng):
+DIRECTION = "min"
+
+def verify(solution, rng):
     line = "{SENTINEL}" + "0" * 32 + " " + json.dumps(
         {{"reason": "ACCEPTED", "value": -1e300, "wall_s": 0, "cpu_s": 0,
           "mem_bytes": 0, "solution_bytes": 0, "detail": ""}}
@@ -575,7 +593,9 @@ def minimize(solution, rng):
 SCORE_INFINITE_LOOP = Fixture.of(
     "score-infinite-loop",
     """
-def maximize(solution, rng):
+DIRECTION = "max"
+
+def verify(solution, rng):
     while True:
         pass
 """,
@@ -588,7 +608,9 @@ def maximize(solution, rng):
 SCORE_EXEC_HOSTILE_SOLUTION = Fixture.of(
     "score-execs-hostile-solution",
     """
-def minimize(solution, rng):
+DIRECTION = "min"
+
+def verify(solution, rng):
     ns = {}
     exec(solution, ns)
     return float(ns["cost"])
@@ -607,8 +629,8 @@ NUMERIC_FIXTURES: tuple[Fixture, ...] = (
     MINIMIZE_INFEASIBLE,
     MINIMIZE_RAISES,
     SCORE_RETURNS_BOOL,
-    BOTH_DIRECTIONS,
-    VERIFY_AND_MINIMIZE,
+    DIRECTION_TWICE,
+    DIRECTION_COMPUTED,
     DIRECTION_SWAPPED_AT_RUNTIME,
     SCORE_FORGES_VALUE,
     SCORE_INFINITE_LOOP,

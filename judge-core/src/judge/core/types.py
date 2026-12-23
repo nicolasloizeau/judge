@@ -76,8 +76,8 @@ is boolean (``None``) or numeric, and in which direction. Raises
 
 
 class ContractError(ValueError):
-    """A verifier's source declares an incoherent contract (e.g. both
-    ``minimize`` and ``maximize``). Folded into a non-accepting verdict."""
+    """A verifier's source declares an incoherent contract (e.g. a Python
+    ``DIRECTION`` that is not "min" or "max"). Folded into a non-accepting verdict."""
 
 
 _FRACTION_RE = re.compile(r"^(-?[0-9]+)/([0-9]+)$")

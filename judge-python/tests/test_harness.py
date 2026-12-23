@@ -130,7 +130,7 @@ def _numeric(src: str, direction: Direction = Direction.MIN, solution: str = "s"
     ],
 )
 def test_a_number_is_accepted_as_plain_int_or_float(expr: str, value: int | float) -> None:
-    outcome = _numeric(f"import numpy as np\ndef minimize(s, rng): return {expr}")
+    outcome = _numeric(f"import numpy as np\ndef verify(s, rng): return {expr}")
     assert outcome.reason is Reason.ACCEPTED
     assert outcome.value == value and type(outcome.value) is type(value)
 
@@ -154,24 +154,24 @@ def test_a_number_is_accepted_as_plain_int_or_float(expr: str, value: int | floa
 def test_anything_else_is_a_verifier_fault(expr: str) -> None:
     src = (
         "import numpy as np\nfrom fractions import Fraction\nfrom decimal import Decimal\n"
-        f"def maximize(s, rng): return {expr}"
+        f"def verify(s, rng): return {expr}"
     )
     outcome = _numeric(src, Direction.MAX)
     assert outcome.reason is Reason.VERIFIER_FAULT and outcome.value is None
 
 
-def test_none_and_exceptions_mean_infeasible() -> None:
-    assert _numeric("def minimize(s, rng): return None").reason is Reason.REJECTED
-    raised = _numeric("def minimize(s, rng): return float(s)", solution="nope")
-    assert raised.reason is Reason.REJECTED and "minimize() raised" in raised.detail
+def test_none_false_and_exceptions_mean_infeasible() -> None:
+    assert _numeric("def verify(s, rng): return None").reason is Reason.REJECTED
+    assert _numeric("def verify(s, rng): return False").reason is Reason.REJECTED
+    raised = _numeric("def verify(s, rng): return float(s)", solution="nope")
+    assert raised.reason is Reason.REJECTED and "verify() raised" in raised.detail
 
 
-def test_the_host_chosen_entry_point_is_the_one_called() -> None:
-    src = "def verify(s, rng): return True\ndef maximize(s, rng): return 9\n"
-    assert run_verifier(src, "s", RNG).reason is Reason.ACCEPTED
-    assert run_verifier(src, "s", RNG, Direction.MAX).value == 9
-    missing = run_verifier(src, "s", RNG, Direction.MIN)
-    assert missing.reason is Reason.VERIFIER_FAULT and "minimize()" in missing.detail
+def test_the_host_chosen_direction_decides_how_the_result_is_read() -> None:
+    assert run_verifier("def verify(s, rng): return True", "s", RNG).reason is Reason.ACCEPTED
+    nine = "def verify(s, rng): return 9"
+    assert run_verifier(nine, "s", RNG, Direction.MAX).value == 9
+    assert run_verifier(nine, "s", RNG).reason is Reason.REJECTED  # boolean: 9 is not True
 
 
 def test_a_boolean_verifier_never_reports_a_value() -> None:

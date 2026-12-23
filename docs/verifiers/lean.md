@@ -198,7 +198,7 @@ distances, CRC weights, rational bounds. Continuous objectives over `ℝ` work i
 principle, but the solver must *prove* a real-number inequality about their design in
 Mathlib — feasible for polynomial bounds with `norm_num` and `nlinarith`, hard for
 anything with `sqrt` or transcendental functions. For those, a
-[Python `minimize` verifier](python.md#numeric-verifiers-minimize-maximize) is
+[numeric Python verifier](python.md#numeric-verifiers-direction) is
 usually the practical choice.
 
 ## Axioms and the allowlist

@@ -9,16 +9,16 @@ Life of a verification:
    the backend's outside-in kill;
 4. point fd 1 and fd 2 at ``/dev/null`` so the verifier physically cannot write
    to the real stdout;
-5. ``exec`` the verifier source in a fresh module namespace and call the
-   entry point the host chose (``verify``, ``minimize`` or ``maximize``; see
-   :mod:`judge.python.contract`) as ``f(solution, rng)``;
+5. ``exec`` the verifier source in a fresh module namespace and call
+   ``verify(solution, rng)``, reading its result as the direction the host
+   chose (see :mod:`judge.python.contract`) says;
 6. restore the saved stdout, write exactly one framed result line, ``os._exit``.
 
 Everything the verifier can do -- raising, exiting, ballooning, spinning,
 printing forged verdicts, forking -- has to come out as a non-accepting reason.
-The only paths to ``ACCEPTED`` are ``verify`` returning the ``True`` singleton,
-and ``minimize`` / ``maximize`` returning a finite ``int`` or ``float`` (which
-becomes the verdict's value).
+The only paths to ``ACCEPTED`` are a boolean verifier returning the ``True``
+singleton, and a numeric one (``DIRECTION`` declared) returning a finite ``int``
+or ``float``, which becomes the verdict's value.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ import numpy as np
 
 from judge.core.protocol import Request, Result, truncate_detail
 from judge.core.types import Direction, Reason, Value, check_value
-from judge.python.contract import entry_point
+from judge.python.contract import ENTRY_POINT
 
 VERIFIER_MODULE_NAME = "judge_verifier"
 CPU_GRACE_S = 2
@@ -69,12 +69,13 @@ def run_verifier(
 ) -> Outcome:
     """Execute one verifier and classify what happened.
 
-    ``direction`` says which entry point to call: ``None`` for ``verify``,
-    ``MIN`` for ``minimize``, ``MAX`` for ``maximize``.
+    ``direction`` is what the host read from the source: ``None`` for a
+    boolean verifier, ``MIN`` / ``MAX`` for a numeric one. It decides how the
+    result is read, never which function is called.
 
     Pure: no I/O, no process state. Unit-testable without a sandbox.
     """
-    name = entry_point(direction)
+    name = ENTRY_POINT
     module = types.ModuleType(VERIFIER_MODULE_NAME)
     module.__dict__["__builtins__"] = builtins
     module.__dict__["__name__"] = VERIFIER_MODULE_NAME
@@ -104,7 +105,7 @@ def run_verifier(
     except (_WallTimeout, _CpuTimeout) as exc:
         return Outcome(Reason.TIMEOUT, str(exc))
     except BaseException as exc:  # untrusted code: catch absolutely everything
-        # verify() raising is the verifier's fault. A numeric entry point
+        # A boolean verify() raising is the verifier's fault. A numeric one
         # raising is how it says "this solution is infeasible", like None.
         reason = Reason.VERIFIER_FAULT if direction is None else Reason.REJECTED
         return Outcome(reason, f"{name}() raised: {_exc_text(exc)}")
@@ -115,8 +116,8 @@ def run_verifier(
             return Outcome(Reason.ACCEPTED)
         return Outcome(Reason.REJECTED, f"verify() returned {_short_repr(result)}, not True")
 
-    if result is None:
-        return Outcome(Reason.REJECTED, f"{name}() returned None: solution is infeasible")
+    if result is None or result is False:
+        return Outcome(Reason.REJECTED, f"{name}() returned {result}: solution is infeasible")
     try:
         value = _as_value(result)
     except ValueError as exc:
@@ -128,11 +129,13 @@ def run_verifier(
 
 
 def _as_value(result: object) -> Value:
-    """A numeric entry point's return value as a plain ``int`` or ``float``.
+    """A numeric verifier's return value as a plain ``int`` or ``float``.
 
     numpy integer and floating scalars are converted (``np.sum`` returns one);
-    ``bool`` / ``numpy.bool_``, ``Fraction``, NaN, the infinities, oversized
-    integers and everything else are refused with ``ValueError``.
+    ``True`` / ``numpy.bool_``, ``Fraction``, NaN, the infinities, oversized
+    integers and everything else are refused with ``ValueError``. (``False`` and
+    ``None`` never get here: they mean infeasible.) ``bool`` is checked before
+    ``int`` because ``True == 1``: a score of 1 must be returned as ``1``.
     """
     if isinstance(result, (bool, np.bool_)):
         raise ValueError("a bool is not a number here; return an int or a float")

@@ -21,7 +21,7 @@ Both language packages export a `run` of this shape. Runs `verifier_src` against
 `solution` under `budget`. For Python, `ACCEPTED` iff `verify(solution, rng)`
 returns exactly `True` within budget; for Lean, iff the kernel accepts
 `answer : Spec` under the axiom allowlist, with `budget` applied to each stage.
-[Numeric verifiers](verifiers/index.md#boolean-or-numeric) (`minimize` / `maximize`,
+[Numeric verifiers](verifiers/index.md#boolean-or-numeric) (`DIRECTION` in Python,
 `Spec : T → Prop`) are `ACCEPTED` with a `value` instead.
 
 `seed` fixes the RNG seed for Python (an int in `[0, 2**64)`) instead of drawing
@@ -159,8 +159,8 @@ class Backend(Protocol):
 ```
 
 `GvisorBackend` and `LocalInsecureBackend` also take a `contract` reader
-(`ContractReader`: source text → `Direction | None`) that picks the harness's
-entry point before anything runs; the `judge.python` factories pass
+(`ContractReader`: source text → `Direction | None`) that reads a verifier's
+direction before anything runs; the `judge.python` factories pass
 `read_direction`. Without one, every verifier is boolean.
 
 Two primitives underneath the shipped backends are reusable by a new language:
@@ -199,7 +199,7 @@ Everything is re-exported from the package root.
 | `build_image()`, `image_digest()`, `image_exists()` | Manage the sandbox image |
 | `ALL_FIXTURES` | The adversarial fixture set |
 | `harness.run_verifier()` | Pure classification of one verifier — no I/O, handy in tests |
-| `read_direction()`, `ENTRY_POINTS` | Which entry point a verifier defines, read from its source |
+| `read_direction()`, `DIRECTIONS`, `ENTRY_POINT` | A verifier's kind, read from its `DIRECTION` line |
 | `DEFAULT_IMAGE_TAG` | `"judge-python:0.1.0"` |
 
 ## Also in `judge.lean`

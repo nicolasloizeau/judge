@@ -16,7 +16,7 @@ Only the contents of `verifier_src` change. Pick your language:
 
 | Language | Package | Boolean verifier | Numeric verifier | Available inside |
 | --- | --- | --- | --- | --- |
-| [Python](python.md) | `judge-python` | `verify(solution, rng)` returns `True` | `minimize(solution, rng)` or `maximize(solution, rng)` returns a number | `numpy`, `scipy`, `sympy`, `mpmath` |
+| [Python](python.md) | `judge-python` | `verify(solution, rng)` returns `True` | `DIRECTION = "min"` or `"max"`; `verify` returns a number | `numpy`, `scipy`, `sympy`, `mpmath` |
 | [Lean](lean.md) | `judge-lean` | `Spec : Sort u`; the solution proves `answer : Spec` | `Spec : T → Prop` with a direction lemma; the solution proves `answer : Spec value` | Lean core, Mathlib |
 
 Adding a language means adding a package and a row here — see [Adding a

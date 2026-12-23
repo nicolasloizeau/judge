@@ -6,8 +6,8 @@ a CLI. Anything language-agnostic belongs in ``judge.core``.
     from judge.python import run, default_backend
     verdict = run(verifier_src, solution, budget)
 
-A verifier defines ``verify`` (boolean), ``minimize`` or ``maximize`` (numeric);
-:func:`read_direction` tells which without running it.
+A verifier defines ``verify``; a top-level ``DIRECTION = "min"`` or ``"max"``
+makes it numeric. :func:`read_direction` tells which without running it.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from judge.core.backend import Backend
 from judge.core.backends.gvisor import GvisorBackend
 from judge.core.backends.local import LocalInsecureBackend
 from judge.core.types import Budget, Verdict
-from judge.python.contract import ENTRY_POINTS, read_direction
+from judge.python.contract import DIRECTIONS, ENTRY_POINT, read_direction
 from judge.python.fixtures import ALL_FIXTURES
 from judge.python.image import DEFAULT_IMAGE_TAG, build_image, image_digest
 
@@ -56,11 +56,11 @@ def run(
 ) -> Verdict:
     """Run ``verifier_src`` against ``solution`` under ``budget``.
 
-    For a ``verify`` verifier, ``ACCEPTED`` iff ``verify(solution, rng)``
-    returns exactly ``True`` within budget. For a ``minimize`` / ``maximize``
-    verifier, ``ACCEPTED`` iff it returns a finite ``int`` or ``float`` within
-    budget, which becomes ``verdict.value``; ``None`` or an exception means the
-    solution is infeasible (``REJECTED``).
+    For a boolean verifier, ``ACCEPTED`` iff ``verify(solution, rng)`` returns
+    exactly ``True`` within budget. For a numeric one (``DIRECTION`` declared),
+    ``ACCEPTED`` iff it returns a finite ``int`` or ``float`` within budget,
+    which becomes ``verdict.value``; ``None``, ``False`` or an exception means
+    the solution is infeasible (``REJECTED``).
 
     ``seed`` fixes the RNG seed (e.g. one secret seed per problem, so that a
     score cannot be re-rolled by resubmitting); by default a fresh one is drawn.
@@ -72,7 +72,8 @@ def run(
 __all__ = [
     "ALL_FIXTURES",
     "DEFAULT_IMAGE_TAG",
-    "ENTRY_POINTS",
+    "DIRECTIONS",
+    "ENTRY_POINT",
     "HARNESS_ARGV",
     "__version__",
     "build_image",
